@@ -32,6 +32,21 @@ func healthyPool(t *testing.T) internal.CellarFH {
 	if err := m.Save(filepath.Join(cfh.Manifests, "demo.toml")); err != nil {
 		t.Fatal(err)
 	}
+
+	// A healthy pool is also one where a rebuild loses nothing: the prefix
+	// carries its compose stamp and a baseline, and every declared app has a
+	// fragment that matches the live hive (the drift check reports otherwise).
+	prefix := filepath.Join(cfh.Prefixes, "demo")
+	testutil.WriteFile(t, filepath.Join(prefix, ".compose.lock"), "composed\n")
+	for _, h := range []struct{ name, file string }{
+		{"system", filepath.Join(prefix, "system.reg")},
+		{"user", filepath.Join(prefix, "user.reg")},
+	} {
+		testutil.Hive(t, h.file, `Software\Editor`, map[string]string{"v": `"1"`})
+		testutil.WriteFile(t, filepath.Join(cfh.CacheBaseDir(), "demo."+h.name+".reg"), testutil.ReadFile(t, h.file))
+	}
+	testutil.Hive(t, filepath.Join(cfh.RegistryDir("Editor"), "User.reg"),
+		`Software\Editor`, map[string]string{"v": `"1"`})
 	return cfh
 }
 
@@ -258,4 +273,82 @@ func mustPool(t *testing.T) internal.CellarFH {
 		t.Fatalf("NewCellarFH: %v", err)
 	}
 	return cfh
+}
+
+// composeDriftFixture builds a composed-looking prefix: manifest, prefix with
+// both hives, the .compose.lock stamp, and a baseline snapshot.
+func composeDriftFixture(t *testing.T, liveKeys map[string]map[string]string) (internal.CellarFH, internal.Manifest) {
+	t.Helper()
+	cfh := mustPool(t)
+	runner := testutil.MakeRunner(t, cfh.Root, "11.18-test")
+
+	m := internal.NewManifest(cfh, "pet", runner)
+	m.Apps = []internal.ManifestApp{{Name: "PetApp", Path: "Applications/PetApp", Exe: "pet.exe"}}
+	if err := m.Save(filepath.Join(cfh.Manifests, "pet.toml")); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WriteFile(t, filepath.Join(cfh.Applications, "PetApp", "pet.exe"), "")
+
+	prefix := filepath.Join(cfh.Prefixes, "pet")
+	testutil.MakePrefix(t, prefix)
+	testutil.WriteFile(t, filepath.Join(prefix, ".compose.lock"), "composed\n")
+
+	// baseline = what compose produced
+	for _, h := range []struct{ name, file string }{
+		{"system", filepath.Join(prefix, "system.reg")},
+		{"user", filepath.Join(prefix, "user.reg")},
+	} {
+		testutil.Hive(t, h.file, `Software\Baseline`, map[string]string{"v": `"1"`})
+		testutil.WriteFile(t, filepath.Join(cfh.CacheBaseDir(), "pet."+h.name+".reg"), testutil.ReadFile(t, h.file))
+	}
+
+	// the live hives then drift beyond the baseline
+	for key, values := range liveKeys {
+		testutil.Hive(t, filepath.Join(prefix, "user.reg"), key, values)
+	}
+	return cfh, m
+}
+
+func TestVerifyWarnsAboutStateWrittenOutsideASession(t *testing.T) {
+	cfh, _ := composeDriftFixture(t, map[string]map[string]string{
+		`Software\InstalledByHand`: {"licence": `"yes"`},
+	})
+
+	out := testutil.CaptureStderr(t, func() {
+		if err := Run(cfh, Options{Names: []string{"pet"}}); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	})
+
+	if !strings.Contains(out, "written outside a session") {
+		t.Errorf("untracked registry state was not reported:\n%s", out)
+	}
+	if !strings.Contains(out, "no registry fragments") {
+		t.Errorf("missing fragments were not reported:\n%s", out)
+	}
+}
+
+// State that a fragment does describe is not drift: rebuild restores it.
+func TestVerifyIsQuietWhenFragmentsCoverTheState(t *testing.T) {
+	cfh, _ := composeDriftFixture(t, nil)
+	prefix := filepath.Join(cfh.Prefixes, "pet")
+
+	// the app's fragment and the live hive agree
+	testutil.Hive(t, filepath.Join(cfh.RegistryDir("PetApp"), "User.reg"),
+		`Software\PetApp`, map[string]string{"setting": `"1"`})
+	testutil.Hive(t, filepath.Join(prefix, "user.reg"),
+		`Software\PetApp`, map[string]string{"setting": `"1"`})
+
+	out := testutil.CaptureStderr(t, func() {
+		if err := Run(cfh, Options{Names: []string{"pet"}}); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	})
+
+	if strings.Contains(out, "written outside a session") {
+		t.Errorf("fragment-covered state was reported as drift:\n%s", out)
+	}
+	if strings.Contains(out, "no registry fragments") {
+		t.Errorf("fragments exist but were reported missing:\n%s", out)
+	}
 }

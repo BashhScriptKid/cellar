@@ -49,7 +49,7 @@ func NewLayout(root string) Layout {
 		SupportApplicationsPrivate:    filepath.Join(supportApps, "Private"),
 		SupportApplicationsPublic:     filepath.Join(supportApps, "Public"),
 		SupportApplicationsRegistries: filepath.Join(supportApps, "Registries"),
-		SupportCaches:                 filepath.Join(support, "Caches"),
+		SupportCaches:                 filepath.Join(support, "Cache"),
 		Backup:                        filepath.Join(support, "Backup"),
 		User:                          filepath.Join(root, "User"),
 		Unix:                          filepath.Join(root, "Unix"),
