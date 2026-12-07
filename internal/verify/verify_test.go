@@ -43,7 +43,7 @@ func healthyPool(t *testing.T) internal.CellarFH {
 		{"user", filepath.Join(prefix, "user.reg")},
 	} {
 		testutil.Hive(t, h.file, `Software\Editor`, map[string]string{"v": `"1"`})
-		testutil.WriteFile(t, filepath.Join(cfh.CacheBaseDir(), "demo."+h.name+".reg"), testutil.ReadFile(t, h.file))
+		testutil.WriteFile(t, filepath.Join(cfh.CoreDir("demo"), h.name+".reg"), testutil.ReadFile(t, h.file))
 	}
 	testutil.Hive(t, filepath.Join(cfh.RegistryDir("Editor"), "User.reg"),
 		`Software\Editor`, map[string]string{"v": `"1"`})
@@ -299,7 +299,7 @@ func composeDriftFixture(t *testing.T, liveKeys map[string]map[string]string) (i
 		{"user", filepath.Join(prefix, "user.reg")},
 	} {
 		testutil.Hive(t, h.file, `Software\Baseline`, map[string]string{"v": `"1"`})
-		testutil.WriteFile(t, filepath.Join(cfh.CacheBaseDir(), "pet."+h.name+".reg"), testutil.ReadFile(t, h.file))
+		testutil.WriteFile(t, filepath.Join(cfh.CoreDir("pet"), h.name+".reg"), testutil.ReadFile(t, h.file))
 	}
 
 	// the live hives then drift beyond the baseline

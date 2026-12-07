@@ -80,6 +80,15 @@ func verifyPrefix(cfh internal.CellarFH, name, conf, prefix string, deep bool) (
 		prefixOK = hasReg && hasDriveC
 	}
 
+	// Cores used to live in Support/Cache/Base, which is meant to be deletable.
+	if prefixOK {
+		for _, hive := range []string{"system", "user"} {
+			if internal.FileExists(cfh.LegacyCoreHive(name, hive)) && !internal.FileExists(cfh.CoreHive(name, hive)) {
+				pWarn("legacy core in Support/Cache/Base (%s.reg); run cellar migrate-core", hive)
+			}
+		}
+	}
+
 	// A prefix whose registry has moved beyond its compose baseline is a pet:
 	// --rebuild reproduces compose output, and nothing else.
 	if prefixOK {

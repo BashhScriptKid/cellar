@@ -66,6 +66,18 @@ func Run(cfh internal.CellarFH, opts Options) error {
 		}
 	}
 
+	// A core left in the legacy Cache location is moved before anything else, so
+	// every later read sees one path. Skipped for --rebuild, which writes a new one.
+	if !opts.Rebuild {
+		if moved, err := internal.MigrateCore(cfh, m.Prefix, opts.DryRun); err != nil {
+			return err
+		} else if len(moved) > 0 {
+			for _, mv := range moved {
+				fmt.Fprintf(os.Stderr, "compose: migrated legacy core: %s\n", mv)
+			}
+		}
+	}
+
 	winetricks := findWinetricks(cfh)
 	fmt.Fprintf(os.Stderr, "compose: prefix=%s runner=%s arch=%s\n", prefix, runnerDir, m.Arch)
 

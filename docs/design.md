@@ -103,7 +103,7 @@ runtime/prefix hygiene rules below exist at all.
 │   │   └── Profile/<prefix>/     externalised %USERPROFILE% dirs (planned)
 │   └── Cache/                    everything here must be safe to delete
 │       ├── Temp/<prefix>/        windows/temp and AppData/Local/Temp target
-│       └── Base/<prefix>.*.reg   legacy core location, read-only fallback
+│       └── Base/<prefix>.*.reg   legacy core location; emptied by migrate-core
 ├── Unix/                         host directories exposed to Windows apps
 └── User/                         the single home a sandboxed app sees
 ```
@@ -192,7 +192,7 @@ Every entry states what breaks without it:
 | Path | If deleted |
 | --- | --- |
 | `Prefixes/Registries/<prefix>/{System,User}.reg` | `compose` seeds nothing back, `--rebuild` loses the captured state, `verify` calls the prefix undescribed |
-| `Prefixes/Core/<prefix>/{system,user}.reg` | every later fold fails — `absorb` needs the core to compute a delta — and `InspectDrift` cannot measure anything. Only a fresh compose rewrites it: refreshing a populated prefix must not, or the core absorbs the drift it exists to detect. Pools from before `Core/` keep theirs in `Cache/Base/`, read as a fallback |
+| `Prefixes/Core/<prefix>/{system,user}.reg` | every later fold fails — `absorb` needs the core to compute a delta — and `InspectDrift` cannot measure anything. Only a fresh compose rewrites it: refreshing a populated prefix must not, or the core absorbs the drift it exists to detect. Cores left in `Support/Cache/Base/` are moved out by `cellar migrate-core` (or any compose); reads never fall back, so a stale copy cannot shadow a real core |
 | `Prefixes/Profile/<prefix>/` | the user's `Documents` / `Saved Games` for that prefix; the symlinks inside the prefix dangle and `verify` fails |
 | `Cache/Temp/<prefix>/` | nothing; compose recreates it |
 | `Cache/` as a whole | nothing, once baselines move out. That is an invariant to test, not to assume. |

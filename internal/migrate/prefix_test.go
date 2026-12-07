@@ -276,3 +276,81 @@ func mustPool(t *testing.T) internal.CellarFH {
 	}
 	return cfh
 }
+
+// Cores used to live in Support/Cache/Base; migrating them must touch only
+// Support/, never a prefix or its AppData.
+func TestMigrateCoreMovesOnlySupportFiles(t *testing.T) {
+	cfh := mustPool(t)
+	prefix := filepath.Join(cfh.Prefixes, "demo")
+	testutil.MakePrefix(t, prefix)
+	testutil.WriteFile(t, filepath.Join(prefix, "drive_c/marker"), "prefix data")
+
+	for _, hive := range []string{"system", "user"} {
+		testutil.WriteFile(t, cfh.LegacyCoreHive("demo", hive), "WINE REGISTRY Version 2\n#"+hive+"\n")
+	}
+	before := testutil.PoolSnapshot(t, prefix)
+
+	moved, err := internal.MigrateCore(cfh, "demo", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(moved) != 2 {
+		t.Fatalf("want 2 moves, got %d: %v", len(moved), moved)
+	}
+	for _, hive := range []string{"system", "user"} {
+		if !internal.FileExists(cfh.CoreHive("demo", hive)) {
+			t.Errorf("%s core was not migrated", hive)
+		}
+		if internal.FileExists(cfh.LegacyCoreHive("demo", hive)) {
+			t.Errorf("%s legacy core is still there", hive)
+		}
+	}
+	if diffs := testutil.DiffSnapshots(before, testutil.PoolSnapshot(t, prefix)); len(diffs) != 0 {
+		t.Errorf("migration touched the prefix:\n  %s", strings.Join(diffs, "\n  "))
+	}
+
+	// idempotent
+	if moved, err := internal.MigrateCore(cfh, "demo", false); err != nil || len(moved) != 0 {
+		t.Errorf("second run moved %v (err %v), want nothing", moved, err)
+	}
+}
+
+// A prefix with no legacy core — a launcher-managed one — must be left alone.
+func TestMigrateCoreSkipsPrefixesWithoutALegacyCore(t *testing.T) {
+	cfh := mustPool(t)
+	prefix := filepath.Join(cfh.Prefixes, "osu")
+	testutil.MakePrefix(t, prefix)
+	before := testutil.PoolSnapshot(t, cfh.Root)
+
+	moved, err := internal.MigrateCore(cfh, "osu", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(moved) != 0 {
+		t.Errorf("moved %v for a prefix with no legacy core", moved)
+	}
+	if diffs := testutil.DiffSnapshots(before, testutil.PoolSnapshot(t, cfh.Root)); len(diffs) != 0 {
+		t.Errorf("pool changed:\n  %s", strings.Join(diffs, "\n  "))
+	}
+}
+
+// A real core wins over a stale legacy copy; the stale file is left for a human.
+func TestMigrateCoreKeepsARealCore(t *testing.T) {
+	cfh := mustPool(t)
+	testutil.WriteFile(t, cfh.CoreHive("demo", "system"), "WINE REGISTRY Version 2\n#real\n")
+	testutil.WriteFile(t, cfh.LegacyCoreHive("demo", "system"), "WINE REGISTRY Version 2\n#stale\n")
+
+	moved, err := internal.MigrateCore(cfh, "demo", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(moved) != 0 {
+		t.Fatalf("overwrote a real core with %v", moved)
+	}
+	if got := testutil.ReadFile(t, cfh.CoreHive("demo", "system")); !strings.Contains(got, "#real") {
+		t.Error("the real core was replaced")
+	}
+	if !internal.FileExists(cfh.LegacyCoreHive("demo", "system")) {
+		t.Error("migration deleted a file it did not migrate")
+	}
+}

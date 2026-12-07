@@ -112,7 +112,7 @@ func TestComposeRebuildDryRunPlansRemoval(t *testing.T) {
 		{"system", filepath.Join(prefix, "system.reg")},
 		{"user", filepath.Join(prefix, "user.reg")},
 	} {
-		testutil.WriteFile(t, filepath.Join(cfh.CacheBaseDir(), "demo."+h.name+".reg"), testutil.ReadFile(t, h.file))
+		testutil.WriteFile(t, filepath.Join(cfh.CoreDir("demo"), h.name+".reg"), testutil.ReadFile(t, h.file))
 	}
 
 	m := internal.NewManifest(cfh, "demo", "System/Wine/11.18")

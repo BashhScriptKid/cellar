@@ -87,21 +87,21 @@ func (l Layout) CoreDir(prefixName string) string {
 	return filepath.Join(l.SupportPrefixesCore, prefixName)
 }
 
-// CoreHive resolves one core hive. Pools composed before Core existed keep theirs
-// in Cache/Base, so reads fall back there; writes always go to CoreDir.
+// CoreHive is where a prefix's core hive belongs. It does not fall back to the
+// legacy Cache/Base location: one fact, one path. Migration is explicit
+// (MigrateCore, or any compose), so a stale copy can never shadow a real core.
 func (l Layout) CoreHive(prefixName, hive string) string {
-	modern := filepath.Join(l.CoreDir(prefixName), hive+".reg")
-	if FileExists(modern) {
-		return modern
-	}
-	legacy := filepath.Join(l.SupportCaches, "Base", prefixName+"."+hive+".reg")
-	if FileExists(legacy) {
-		return legacy
-	}
-	return modern
+	return filepath.Join(l.CoreDir(prefixName), hive+".reg")
 }
 
-// CacheBaseDir is the legacy location of the core hives.
+// LegacyCoreHive is where cores lived before they were state: Support/Cache/Base.
+// Read only by the migration; nothing else may depend on it, because Cache/ is
+// meant to be deletable.
+func (l Layout) LegacyCoreHive(prefixName, hive string) string {
+	return filepath.Join(l.SupportCaches, "Base", prefixName+"."+hive+".reg")
+}
+
+// CacheBaseDir is the legacy core directory. Kept for the migration.
 func (l Layout) CacheBaseDir() string {
 	return filepath.Join(l.SupportCaches, "Base")
 }

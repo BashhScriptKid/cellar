@@ -235,7 +235,7 @@ func petPrefix(t *testing.T, fragments bool) (internal.CellarFH, string) {
 		{"user", filepath.Join(prefix, "user.reg")},
 	} {
 		testutil.Hive(t, h.file, `Software\PetApp`, map[string]string{"licence": `"abc"`})
-		testutil.WriteFile(t, filepath.Join(cfh.CacheBaseDir(), "pet."+h.name+".reg"), testutil.ReadFile(t, h.file))
+		testutil.WriteFile(t, filepath.Join(cfh.CoreDir("pet"), h.name+".reg"), testutil.ReadFile(t, h.file))
 	}
 	if fragments {
 		testutil.Hive(t, filepath.Join(cfh.RegistryDir("PetApp"), "User.reg"),
@@ -335,17 +335,17 @@ func TestCoreSurvivesDeletingTheCache(t *testing.T) {
 	}
 }
 
-// Pools composed before Core existed keep their hives in Cache/Base; reads must
-// still find them so an upgrade does not make every fold fail at once.
-func TestCoreHiveFallsBackToTheLegacyLocation(t *testing.T) {
+// One fact, one path: a core left in the legacy location is invisible to readers
+// until it is migrated, so nothing can silently read a stale copy.
+func TestCoreHiveHasNoLegacyFallback(t *testing.T) {
 	cfh := mustPool(t)
-	testutil.WriteFile(t, filepath.Join(cfh.CacheBaseDir(), "old.system.reg"), "WINE REGISTRY Version 2\n")
-	if got := cfh.CoreHive("old", "system"); got != filepath.Join(cfh.CacheBaseDir(), "old.system.reg") {
-		t.Fatalf("legacy core not found: %q", got)
+	testutil.WriteFile(t, cfh.LegacyCoreHive("old", "system"), "WINE REGISTRY Version 2\n")
+
+	want := filepath.Join(cfh.CoreDir("old"), "system.reg")
+	if got := cfh.CoreHive("old", "system"); got != want {
+		t.Fatalf("CoreHive = %q, want %q (no fallback)", got, want)
 	}
-	// and once a core exists it wins
-	testutil.WriteFile(t, filepath.Join(cfh.CoreDir("old"), "system.reg"), "WINE REGISTRY Version 2\n")
-	if got := cfh.CoreHive("old", "system"); got != filepath.Join(cfh.CoreDir("old"), "system.reg") {
-		t.Fatalf("core did not take precedence over the legacy path: %q", got)
+	if internal.FileExists(want) {
+		t.Fatal("CoreHive should not create anything")
 	}
 }

@@ -35,7 +35,7 @@ func (d DriftReport) IsPet() bool {
 func (d DriftReport) Reasons() []string {
 	var reasons []string
 	if !d.HasBaseline {
-		reasons = append(reasons, "no core hives for this prefix (compose has not run here, or ran before Support/Prefixes/Core)")
+		reasons = append(reasons, "no core hives for this prefix (compose has not run here; if this pool predates Support/Prefixes/Core, run cellar migrate-core)")
 	}
 	if !d.HasFragments {
 		// compose --rebuild re-runs wineboot and seeds fragments; it does not

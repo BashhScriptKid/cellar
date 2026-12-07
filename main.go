@@ -146,6 +146,8 @@ func runSubcommand(cfh internal.CellarFH, cli ParsedCLI) error {
 		return cmdMigrate(cfh, cli.SubcommandFlags)
 	case "migrate-appdata":
 		return cmdMigrateAppData(cfh, cli.SubcommandFlags)
+	case "migrate-core":
+		return cmdMigrateCore(cfh, cli.SubcommandFlags)
 	case "registry":
 		return cmdRegistry(cli.SubcommandFlags)
 	case "__mount-session":
@@ -219,6 +221,7 @@ commands:
   import            inspect an existing prefix and generate its manifest
   migrate           relocate an existing Wine prefix into /Windows/Prefixes
   migrate-appdata   externalize AppData/ProgramData into /Windows/Support
+  migrate-core      move fold references out of Support/Cache into Support/Prefixes/Core
   registry          inspect, diff, fold, absorb, or merge Wine .reg hives
 `)
 }
@@ -418,6 +421,43 @@ func cmdImport(cfh internal.CellarFH, args []string) error {
 		Force:        *force,
 		DryRun:       *dryRun,
 	})
+}
+
+// --- migrate-core ----------------------------------------------------------
+
+func cmdMigrateCore(cfh internal.CellarFH, args []string) error {
+	fs := flag.NewFlagSet("migrate-core", flag.ExitOnError)
+	dryRun := fs.Bool("dry-run", false, "print actions, change nothing")
+	fs.BoolVar(dryRun, "n", false, "print actions, change nothing")
+	parseVerbFlags(fs, args)
+
+	names := fs.Args()
+	if len(names) == 0 {
+		var err error
+		if names, err = internal.AllPrefixNames(cfh); err != nil {
+			return err
+		}
+	}
+
+	total := 0
+	for _, arg := range names {
+		name, err := internal.NameFromArg(arg)
+		if err != nil {
+			return err
+		}
+		moved, err := internal.MigrateCore(cfh, name, *dryRun)
+		if err != nil {
+			return err
+		}
+		for _, mv := range moved {
+			fmt.Printf("migrate-core: %s\n", mv)
+			total++
+		}
+	}
+	if total == 0 {
+		fmt.Fprintln(os.Stderr, "migrate-core: nothing to do (no cores in Support/Cache/Base)")
+	}
+	return nil
 }
 
 // --- migrate ---------------------------------------------------------------
