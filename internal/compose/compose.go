@@ -1,0 +1,374 @@
+package compose
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"Cellar/internal"
+	"Cellar/internal/registry"
+)
+
+type Options struct {
+	Name    string
+	DryRun  bool
+	Refresh bool
+	Rebuild bool
+}
+
+// Run idempotently materializes a Wine prefix from its TOML manifest.
+func Run(cfh internal.CellarFH, opts Options) error {
+	if opts.Name == "" {
+		return fmt.Errorf("missing prefix name")
+	}
+
+	manifestPath, err := internal.ResolveManifestPath(cfh, opts.Name)
+	if err != nil {
+		return err
+	}
+	m, err := internal.LoadManifest(manifestPath)
+	if err != nil {
+		return err
+	}
+	if m.Prefix == "" {
+		m.Prefix = opts.Name
+	}
+	if m.Arch == "" {
+		m.Arch = "win64"
+	}
+	if m.Runner == "" {
+		return fmt.Errorf("runner is required in manifest %s", manifestPath)
+	}
+
+	prefix := filepath.Join(cfh.Prefixes, m.Prefix)
+	runnerDir := internal.ResolvePath(cfh, m.Runner)
+	wineBin := filepath.Join(runnerDir, "bin/wine")
+	wineBoot := filepath.Join(runnerDir, "bin/wineboot")
+	wineServer := filepath.Join(runnerDir, "bin/wineserver")
+
+	_ = os.Setenv("CELLAR_ACTIVE", "1")
+	_ = os.Setenv("CELLAR_WINE", wineBin)
+
+	if _, ok := internal.SubPath(cfh.Root, runnerDir); !ok {
+		fmt.Fprintf(os.Stderr, "compose: WARN runner is outside %s; the bwrap sandbox hides /home, so 'run' will not see it\n", cfh.Root)
+	}
+
+	if !internal.IsExecutable(wineBin) || !internal.IsExecutable(wineBoot) {
+		if opts.DryRun {
+			fmt.Fprintf(os.Stderr, "compose: WARN wine/wineboot not executable under %s (dry run continues)\n", runnerDir)
+		} else {
+			return fmt.Errorf("wine/wineboot missing under %s", runnerDir)
+		}
+	}
+
+	winetricks := internal.FindWinetricks(cfh)
+	fmt.Fprintf(os.Stderr, "compose: prefix=%s runner=%s arch=%s\n", prefix, runnerDir, m.Arch)
+
+	// 1. Create or rebuild prefix
+	if opts.Rebuild {
+		if _, err := os.Lstat(prefix); err == nil {
+			fmt.Fprintf(os.Stderr, "compose: --rebuild: removing %s\n", prefix)
+			if opts.DryRun {
+				fmt.Fprintf(os.Stderr, "+ rm -rf %s\n", prefix)
+			} else if err := os.RemoveAll(prefix); err != nil {
+				return fmt.Errorf("remove existing prefix %s: %w", prefix, err)
+			}
+		}
+	}
+
+	created := false
+	if _, err := os.Lstat(prefix); os.IsNotExist(err) {
+		fmt.Fprintln(os.Stderr, "compose: initialising new prefix")
+		if opts.DryRun {
+			fmt.Fprintf(os.Stderr, "+ mkdir -p %s\n", prefix)
+			fmt.Fprintf(os.Stderr, "+ WINEPREFIX=%s WINEARCH=%s %s --init\n", prefix, m.Arch, wineBoot)
+			fmt.Fprintf(os.Stderr, "+ WINEPREFIX=%s %s -w\n", prefix, wineServer)
+		} else {
+			if err := os.MkdirAll(prefix, 0o755); err != nil {
+				return err
+			}
+			if err := internal.RunWineEnv(prefix, m.Arch, wineBoot, "--init"); err != nil {
+				return fmt.Errorf("wineboot --init failed: %w", err)
+			}
+			_ = internal.RunWineEnv(prefix, "", wineServer, "-w")
+		}
+		created = true
+	} else {
+		fmt.Fprintln(os.Stderr, "compose: prefix exists")
+	}
+
+	if !created && !opts.Rebuild && !opts.Refresh {
+		fmt.Fprintln(os.Stderr, "compose: already composed (use --refresh to re-apply, --rebuild to recreate)")
+		return nil
+	}
+
+	// 2. Prefix normalization (drop stale winemenubuilder RunServices entry)
+	fmt.Fprintln(os.Stderr, "compose: normalising registry (drop stale winemenubuilder run entry)")
+	if opts.DryRun {
+		fmt.Fprintf(os.Stderr, "+ WINEPREFIX=%s WINEARCH=%s %s reg delete HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\RunServices /v winemenubuilder /f\n", prefix, m.Arch, wineBin)
+		fmt.Fprintf(os.Stderr, "+ WINEPREFIX=%s %s -w\n", prefix, wineServer)
+	} else {
+		_ = internal.RunWineEnv(prefix, m.Arch, wineBin, "reg", "delete",
+			`HKLM\Software\Microsoft\Windows\CurrentVersion\RunServices`,
+			"/v", "winemenubuilder", "/f")
+		_ = internal.RunWineEnv(prefix, "", wineServer, "-w")
+	}
+
+	// 3. Drive mappings (dosdevices)
+	if err := setupDrives(cfh, prefix, m, opts.DryRun); err != nil {
+		return err
+	}
+
+	// 4. Applications
+	appNames, err := linkApplications(cfh, prefix, m, opts.DryRun)
+	if err != nil {
+		return err
+	}
+
+	// 5. DLLs, Fonts, and Runtime Components
+	if err := installRuntimePayloads(cfh, prefix, m, wineBin, wineServer, winetricks, opts.DryRun); err != nil {
+		return err
+	}
+
+	// 6. Persistent AppData
+	wineUser := internal.ResolveComposeUser(m.WineUser)
+	userDir := filepath.Join(prefix, "drive_c/users", wineUser)
+	if err := linkAppDataEntries(cfh, prefix, userDir, m, opts.DryRun); err != nil {
+		return err
+	}
+
+	// 7. Registry fragment seeding, session baseline, and Temp redirect
+	if !opts.DryRun {
+		_ = internal.RunWineEnv(prefix, "", wineServer, "-w")
+	}
+	if err := seedRegistries(cfh, prefix, m, opts.DryRun); err != nil {
+		return err
+	}
+	if err := setupBaselineAndTemp(cfh, prefix, userDir, m.Prefix, opts.DryRun); err != nil {
+		return err
+	}
+
+	// 8. Write .compose.lock stamp
+	if !opts.DryRun {
+		if err := writeComposeStamp(prefix, manifestPath, m, appNames); err != nil {
+			return err
+		}
+	}
+
+	fmt.Fprintln(os.Stderr, "compose: done")
+	return nil
+}
+
+func setupDrives(cfh internal.CellarFH, prefix string, m internal.Manifest, dryRun bool) error {
+	dosdev := filepath.Join(prefix, "dosdevices")
+	if err := internal.EnsureDir(dosdev, dryRun); err != nil {
+		return err
+	}
+	appDrive := m.AppDrive
+	if appDrive == "" {
+		appDrive = "d"
+	}
+	if err := internal.LinkTarget(cfh.Applications, filepath.Join(dosdev, strings.ToLower(appDrive)+":"), dryRun); err != nil {
+		return err
+	}
+
+	unixDrive := m.UnixDrive
+	if unixDrive == "" {
+		unixDrive = "x"
+	}
+	return internal.LinkTarget(filepath.Join(cfh.Root, "Unix"), filepath.Join(dosdev, strings.ToLower(unixDrive)+":"), dryRun)
+}
+
+func linkApplications(cfh internal.CellarFH, prefix string, m internal.Manifest, dryRun bool) ([]string, error) {
+	var appNames []string
+	for _, app := range m.Apps {
+		if app.Name == "" {
+			continue
+		}
+		appNames = append(appNames, app.Name)
+		src := internal.ResolvePath(cfh, app.Path)
+		if st, err := os.Stat(src); err != nil || !st.IsDir() {
+			fmt.Fprintf(os.Stderr, "compose: WARN app source missing: %s\n", src)
+			continue
+		}
+		if app.ProgramFiles {
+			pfDir := filepath.Join(prefix, "drive_c/Program Files")
+			if err := internal.EnsureDir(pfDir, dryRun); err != nil {
+				return nil, err
+			}
+			if err := internal.LinkTarget(src, filepath.Join(pfDir, app.Name), dryRun); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return appNames, nil
+}
+
+func linkAppDataEntries(cfh internal.CellarFH, prefix, userDir string, m internal.Manifest, dryRun bool) error {
+	for _, entry := range m.AppData {
+		if entry.App == "" {
+			continue
+		}
+		if entry.Local != "" {
+			if err := internal.LinkAppData(cfh, entry.Local, filepath.Join(userDir, "AppData/Local", entry.App), dryRun); err != nil {
+				return err
+			}
+		}
+		if entry.Roaming != "" {
+			if err := internal.LinkAppData(cfh, entry.Roaming, filepath.Join(userDir, "AppData/Roaming", entry.App), dryRun); err != nil {
+				return err
+			}
+		}
+		if entry.ProgramData != "" {
+			if err := internal.LinkAppData(cfh, entry.ProgramData, filepath.Join(prefix, "drive_c/ProgramData", entry.App), dryRun); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func seedRegistries(cfh internal.CellarFH, prefix string, m internal.Manifest, dryRun bool) error {
+	seedSet := map[string]bool{}
+	for _, a := range m.Apps {
+		if a.Name != "" {
+			seedSet[a.Name] = true
+		}
+	}
+	for _, ad := range m.AppData {
+		if ad.App != "" {
+			seedSet[ad.App] = true
+		}
+	}
+	seedApps := make([]string, 0, len(seedSet))
+	for app := range seedSet {
+		seedApps = append(seedApps, app)
+	}
+	slices.Sort(seedApps)
+
+	for _, app := range seedApps {
+		hives := []struct {
+			frag  string
+			hive  string
+			scope string
+		}{
+			{"System.reg", filepath.Join(prefix, "system.reg"), "HKLM"},
+			{"User.reg", filepath.Join(prefix, "user.reg"), "HKCU"},
+		}
+		for _, h := range hives {
+			src := filepath.Join(cfh.SupportApplications, "Registries", app, h.frag)
+			if st, err := os.Stat(src); err != nil || st.IsDir() {
+				continue
+			}
+			fmt.Fprintf(os.Stderr, "compose: seeding registry: %s/%s\n", app, h.frag)
+			if dryRun {
+				fmt.Fprintf(os.Stderr, "+ registry merge %s %s --root %s --apply\n", src, h.hive, h.scope)
+				continue
+			}
+			if err := mergeFragmentInProcess(src, h.hive, h.scope); err != nil {
+				return fmt.Errorf("seed registry %s/%s: %w", app, h.frag, err)
+			}
+		}
+	}
+	return nil
+}
+
+func mergeFragmentInProcess(fragPath, targetPath, rootSpec string) error {
+	roots, err := registry.ParseRoots([]string{rootSpec})
+	if err != nil {
+		return err
+	}
+	scope := roots[0].Scope
+	if err := registry.RequireScope(roots, scope, targetPath); err != nil {
+		return err
+	}
+
+	frag, err := registry.ParseFile(fragPath)
+	if err != nil {
+		return err
+	}
+
+	target, err := registry.ParseFile(targetPath)
+	if err != nil {
+		return err
+	}
+
+	raw, err := os.ReadFile(targetPath)
+	if err != nil {
+		return err
+	}
+
+	if err := os.WriteFile(targetPath+".registry.bak", raw, 0o644); err != nil {
+		return err
+	}
+
+	merged := registry.MergeInto(frag, target, roots, scope)
+	return os.WriteFile(targetPath, []byte(merged.Dump()), 0o644)
+}
+
+func setupBaselineAndTemp(cfh internal.CellarFH, prefix, userDir, prefixName string, dryRun bool) error {
+	baseDir := filepath.Join(cfh.Support, "Cache/Base")
+	tempDir := filepath.Join(cfh.Support, "Cache/Temp", prefixName)
+	winTemp := filepath.Join(prefix, "drive_c/windows/temp")
+	userTemp := filepath.Join(userDir, "AppData/Local/Temp")
+
+	if err := internal.EnsureDir(baseDir, dryRun); err != nil {
+		return err
+	}
+	if err := internal.EnsureDir(filepath.Join(tempDir, "windows-temp"), dryRun); err != nil {
+		return err
+	}
+	if err := internal.EnsureDir(filepath.Join(tempDir, "user-temp"), dryRun); err != nil {
+		return err
+	}
+
+	if err := internal.CopyFileOverwrite(filepath.Join(prefix, "system.reg"), filepath.Join(baseDir, prefixName+".system.reg"), dryRun); err != nil {
+		return err
+	}
+	if err := internal.CopyFileOverwrite(filepath.Join(prefix, "user.reg"), filepath.Join(baseDir, prefixName+".user.reg"), dryRun); err != nil {
+		return err
+	}
+
+	for _, pair := range [][2]string{
+		{winTemp, filepath.Join(tempDir, "windows-temp")},
+		{userTemp, filepath.Join(tempDir, "user-temp")},
+	} {
+		link, tgt := pair[0], pair[1]
+		if err := internal.EnsureDir(filepath.Dir(link), dryRun); err != nil {
+			return err
+		}
+		if !dryRun {
+			if info, err := os.Lstat(link); err == nil && info.Mode()&os.ModeSymlink == 0 {
+				if err := os.RemoveAll(link); err != nil {
+					return err
+				}
+			}
+		}
+		if err := internal.LinkTarget(tgt, link, dryRun); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeComposeStamp(prefix, manifestPath string, m internal.Manifest, appNames []string) error {
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(data)
+	content := fmt.Sprintf("manifest=%s\n%x  %s\nrunner=%s\narch=%s\napps=%s\n%s\n",
+		manifestPath,
+		sum,
+		manifestPath,
+		m.Runner,
+		m.Arch,
+		strings.Join(appNames, " "),
+		time.Now().Format(time.RFC3339),
+	)
+	return os.WriteFile(filepath.Join(prefix, ".compose.lock"), []byte(content), 0o644)
+}

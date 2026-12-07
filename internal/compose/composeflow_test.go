@@ -1,0 +1,126 @@
+package compose
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"Cellar/internal"
+
+	"Cellar/internal/testutil"
+)
+
+// captureStderr runs fn with os.Stderr redirected and returns what it wrote.
+// poolSnapshot fingerprints every file under the pool: name, mode and content.
+func TestComposeDryRunChangesNothingButPlans(t *testing.T) {
+	cfh := internal.NewCellarFH(testutil.NewPool(t))
+
+	m := internal.NewManifest(cfh, "demo", "System/Wine/11.18")
+	m.Apps = []internal.ManifestApp{{Name: "Editor", Path: "Applications/Editor", Exe: "editor.exe"}}
+	if err := m.Save(filepath.Join(cfh.Manifests, "demo.toml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cfh.Applications, "Editor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	before := testutil.PoolSnapshot(t, cfh.Root)
+
+	var err error
+	output := testutil.CaptureStderr(t, func() {
+		err = Run(cfh, Options{Name: "demo", DryRun: true})
+	})
+	if err != nil {
+		t.Fatalf("Compose dry run: %v\n%s", err, output)
+	}
+
+	if diffs := testutil.DiffSnapshots(before, testutil.PoolSnapshot(t, cfh.Root)); len(diffs) != 0 {
+		t.Fatalf("a dry run modified the pool:\n  %s", strings.Join(diffs, "\n  "))
+	}
+
+	// a dry run that prints nothing would be useless, so assert it produced a plan
+	for _, want := range []string{"compose: prefix=", "wineboot", "compose: done"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("dry-run output missing %q:\n%s", want, output)
+		}
+	}
+}
+
+// makeRunner writes stub wine binaries so the non-dry code path passes its
+// executable check. Nothing here is ever run: the prefix already exists.
+func TestComposeOnExistingPrefixIsANoop(t *testing.T) {
+	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	prefix := filepath.Join(cfh.Prefixes, "demo")
+	testutil.MakePrefix(t, prefix)
+	testutil.MakeRunner(t, cfh.Root, "11.18")
+
+	m := internal.NewManifest(cfh, "demo", "System/Wine/11.18")
+	if err := m.Save(filepath.Join(cfh.Manifests, "demo.toml")); err != nil {
+		t.Fatal(err)
+	}
+
+	before := testutil.PoolSnapshot(t, cfh.Root)
+	var err error
+	output := testutil.CaptureStderr(t, func() { err = Run(cfh, Options{Name: "demo"}) })
+	if err != nil {
+		t.Fatalf("Compose: %v\n%s", err, output)
+	}
+	if !strings.Contains(output, "already composed") {
+		t.Errorf("expected the already-composed message:\n%s", output)
+	}
+	if diffs := testutil.DiffSnapshots(before, testutil.PoolSnapshot(t, cfh.Root)); len(diffs) != 0 {
+		t.Fatalf("re-composing an existing prefix changed it:\n  %s", strings.Join(diffs, "\n  "))
+	}
+}
+
+func TestComposeValidation(t *testing.T) {
+	cfh := internal.NewCellarFH(testutil.NewPool(t))
+
+	if err := Run(cfh, Options{}); err == nil {
+		t.Error("empty name accepted")
+	}
+	if err := Run(cfh, Options{Name: "missing"}); err == nil {
+		t.Error("missing manifest accepted")
+	}
+
+	// a manifest without a runner cannot be composed
+	testutil.WriteFile(t, filepath.Join(cfh.Manifests, "norunner.toml"), "prefix = \"norunner\"\n")
+	err := Run(cfh, Options{Name: "norunner", DryRun: true})
+	if err == nil || !strings.Contains(err.Error(), "runner is required") {
+		t.Errorf("got %v, want a runner-required error", err)
+	}
+
+	// a real (non-dry) compose refuses to run without a usable runner
+	testutil.WriteFile(t, filepath.Join(cfh.Manifests, "badrunner.toml"), "runner = \"System/Wine/nope\"\n")
+	err = Run(cfh, Options{Name: "badrunner"})
+	if err == nil || !strings.Contains(err.Error(), "wine/wineboot missing") {
+		t.Errorf("got %v, want a missing-runner error", err)
+	}
+}
+
+func TestComposeRebuildDryRunPlansRemoval(t *testing.T) {
+	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	prefix := filepath.Join(cfh.Prefixes, "demo")
+	testutil.MakePrefix(t, prefix)
+
+	m := internal.NewManifest(cfh, "demo", "System/Wine/11.18")
+	if err := m.Save(filepath.Join(cfh.Manifests, "demo.toml")); err != nil {
+		t.Fatal(err)
+	}
+
+	before := testutil.PoolSnapshot(t, cfh.Root)
+	var err error
+	output := testutil.CaptureStderr(t, func() {
+		err = Run(cfh, Options{Name: "demo", DryRun: true, Rebuild: true})
+	})
+	if err != nil {
+		t.Fatalf("rebuild dry run: %v\n%s", err, output)
+	}
+	if !strings.Contains(output, "rm -rf "+prefix) {
+		t.Errorf("rebuild dry run did not plan the removal:\n%s", output)
+	}
+	if diffs := testutil.DiffSnapshots(before, testutil.PoolSnapshot(t, cfh.Root)); len(diffs) != 0 {
+		t.Fatalf("rebuild dry run modified the pool:\n  %s", strings.Join(diffs, "\n  "))
+	}
+}

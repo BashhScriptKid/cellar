@@ -1,0 +1,205 @@
+package compose
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"Cellar/internal"
+
+	"Cellar/internal/testutil"
+)
+
+func TestEnsureDirAndLinkTarget(t *testing.T) {
+	base := t.TempDir()
+
+	// dry run: nothing appears on disk
+	if err := internal.EnsureDir(filepath.Join(base, "made"), true); err != nil {
+		t.Fatalf("ensureDir dry run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(base, "made")); !os.IsNotExist(err) {
+		t.Fatal("dry run created a directory")
+	}
+	if err := internal.EnsureDir(filepath.Join(base, "made"), false); err != nil {
+		t.Fatalf("ensureDir: %v", err)
+	}
+	if st, err := os.Stat(filepath.Join(base, "made")); err != nil || !st.IsDir() {
+		t.Fatalf("directory not created: %v", err)
+	}
+
+	// linkTarget replaces an existing link without following it
+	target := filepath.Join(base, "target")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := internal.LinkTarget(target, link, true); err != nil {
+		t.Fatalf("linkTarget dry run: %v", err)
+	}
+	if _, err := os.Lstat(link); !os.IsNotExist(err) {
+		t.Fatal("dry run created a symlink")
+	}
+	if err := internal.LinkTarget(target, link, false); err != nil {
+		t.Fatalf("linkTarget: %v", err)
+	}
+	if got, _ := os.Readlink(link); got != target {
+		t.Fatalf("link -> %q, want %q", got, target)
+	}
+}
+
+func TestInjectDLLsOnlyLinksDLLs(t *testing.T) {
+	base := t.TempDir()
+	src := filepath.Join(base, "src")
+	testutil.WriteFile(t, filepath.Join(src, "a.dll"), "MZ")
+	testutil.WriteFile(t, filepath.Join(src, "b.DLL"), "MZ") // case-insensitive
+	testutil.WriteFile(t, filepath.Join(src, "notes.txt"), "no")
+	if err := os.MkdirAll(filepath.Join(src, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	dst := filepath.Join(base, "dst")
+	if err := injectDLLs(src, dst, false); err != nil {
+		t.Fatalf("injectDLLs: %v", err)
+	}
+
+	for _, name := range []string{"a.dll", "b.DLL"} {
+		if _, err := os.Lstat(filepath.Join(dst, name)); err != nil {
+			t.Errorf("%s was not linked: %v", name, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dst, "notes.txt")); !os.IsNotExist(err) {
+		t.Error("a non-DLL was linked")
+	}
+}
+
+func TestInjectDLLsMissingSourceIsNotFatal(t *testing.T) {
+	base := t.TempDir()
+	if err := injectDLLs(filepath.Join(base, "nope"), filepath.Join(base, "dst"), false); err != nil {
+		t.Fatalf("a missing component source should warn, not fail: %v", err)
+	}
+}
+
+func TestInjectFontsFiltersExtensions(t *testing.T) {
+	base := t.TempDir()
+	src := filepath.Join(base, "src")
+	testutil.WriteFile(t, filepath.Join(src, "a.ttf"), "f")
+	testutil.WriteFile(t, filepath.Join(src, "b.OTF"), "f")
+	testutil.WriteFile(t, filepath.Join(src, "c.woff"), "f")
+
+	dst := filepath.Join(base, "dst")
+	if err := injectFonts(src, dst, false); err != nil {
+		t.Fatalf("injectFonts: %v", err)
+	}
+	for _, name := range []string{"a.ttf", "b.OTF"} {
+		if _, err := os.Lstat(filepath.Join(dst, name)); err != nil {
+			t.Errorf("%s not linked: %v", name, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dst, "c.woff")); !os.IsNotExist(err) {
+		t.Error("woff was linked as a Wine font")
+	}
+}
+
+func TestLinkAppDataCreatesBothSides(t *testing.T) {
+	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	linkPath := filepath.Join(cfh.Prefixes, "p", "drive_c/users/tester/AppData/Local/Editor")
+
+	if err := internal.LinkAppData(cfh, "Internal/Editor", linkPath, false); err != nil {
+		t.Fatalf("linkAppData: %v", err)
+	}
+
+	tgt := filepath.Join(cfh.SupportApplications, "Internal/Editor")
+	if st, err := os.Stat(tgt); err != nil || !st.IsDir() {
+		t.Fatalf("support target not created: %v", err)
+	}
+	if got, err := os.Readlink(linkPath); err != nil || got != tgt {
+		t.Fatalf("link -> %q (%v), want %q", got, err, tgt)
+	}
+}
+
+func TestResolveComposeUser(t *testing.T) {
+	if got := internal.ResolveComposeUser("tester"); got != "tester" {
+		t.Errorf("manifest user not used: %q", got)
+	}
+
+	// falls back to the current user rather than an empty string
+	if got := internal.ResolveComposeUser(""); got == "" {
+		t.Error("empty user produced an empty account name")
+	}
+}
+
+func TestFindWinetricksPrecedence(t *testing.T) {
+	cfh := internal.NewCellarFH(testutil.NewPool(t))
+
+	t.Run("env wins", func(t *testing.T) {
+		t.Setenv("WINETRICKS", "/custom/winetricks")
+		if got := internal.FindWinetricks(cfh); got != "/custom/winetricks" {
+			t.Errorf("got %q, want the WINETRICKS value", got)
+		}
+	})
+
+	t.Run("bundled copy", func(t *testing.T) {
+		t.Setenv("WINETRICKS", "")
+		bundled := filepath.Join(cfh.System, "Winetricks/20260125/winetricks")
+		if err := os.MkdirAll(filepath.Dir(bundled), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bundled, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if got := internal.FindWinetricks(cfh); got != bundled {
+			t.Errorf("got %q, want the bundled winetricks", got)
+		}
+	})
+}
+
+func TestIsExecutable(t *testing.T) {
+	base := t.TempDir()
+	plain := filepath.Join(base, "plain")
+	testutil.WriteFile(t, plain, "x")
+	if internal.IsExecutable(plain) {
+		t.Error("a non-executable file was accepted")
+	}
+	if err := os.Chmod(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !internal.IsExecutable(plain) {
+		t.Error("an executable file was rejected")
+	}
+	if internal.IsExecutable(base) {
+		t.Error("a directory was accepted as executable")
+	}
+	if internal.IsExecutable(filepath.Join(base, "missing")) {
+		t.Error("a missing file was accepted")
+	}
+}
+
+func TestWriteComposeStampFeedsDetectApps(t *testing.T) {
+	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	prefix := filepath.Join(cfh.Prefixes, "demo")
+	testutil.MakePrefix(t, prefix)
+
+	manifestPath := filepath.Join(cfh.Manifests, "demo.toml")
+	testutil.WriteFile(t, manifestPath, "runner = \"r\"\n")
+
+	m := internal.NewManifest(cfh, "demo", "System/Wine/x")
+	if err := writeComposeStamp(prefix, manifestPath, m, []string{"Editor", "Loose"}); err != nil {
+		t.Fatalf("writeComposeStamp: %v", err)
+	}
+
+	stamp, err := os.ReadFile(filepath.Join(prefix, ".compose.lock"))
+	if err != nil {
+		t.Fatalf("stamp not written: %v", err)
+	}
+	for _, want := range []string{"manifest=" + manifestPath, "runner=System/Wine/x", "arch=win64", "apps=Editor Loose"} {
+		if !strings.Contains(string(stamp), want) {
+			t.Errorf("stamp missing %q:\n%s", want, stamp)
+		}
+	}
+
+	// the stamp is how an imported prefix learns about apps it cannot see as links
+	if apps := internal.DetectApps(cfh, prefix); len(apps) != 2 {
+		t.Errorf("DetectApps read %d apps from the stamp, want 2", len(apps))
+	}
+}

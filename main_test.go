@@ -1,0 +1,339 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	"Cellar/internal"
+
+	"Cellar/internal/testutil"
+)
+
+// captureStdout runs fn with os.Stdout redirected and returns what it wrote.
+func writeTemp(t *testing.T, name, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestDispatchHelpAndUnknown(t *testing.T) {
+	if err := dispatch([]string{"cellar", "help"}); err != nil {
+		t.Errorf("help returned an error: %v", err)
+	}
+	if err := dispatch([]string{"cellar", "--help"}); err != nil {
+		t.Errorf("--help returned an error: %v", err)
+	}
+	if err := dispatch([]string{"cellar", "definitely-not-a-command"}); err == nil {
+		t.Error("an unknown subcommand returned no error")
+	}
+}
+
+func TestDispatchMissingArguments(t *testing.T) {
+	// every verb must fail loudly with its usage rather than doing something odd
+	for _, cmd := range []string{"compose", "run", "import", "migrate", "migrate-appdata", "registry"} {
+		if err := dispatch([]string{"cellar", cmd}); err == nil {
+			t.Errorf("%s with no arguments returned no error", cmd)
+		}
+	}
+}
+
+func TestRegistryCanonToStdout(t *testing.T) {
+	t.Setenv("WIN_ROOT", t.TempDir())
+	in := writeTemp(t, "in.reg", `WINE REGISTRY Version 2
+#arch=win64
+
+[Zeta]
+"b"=dword:00000002
+"a"=dword:00000001
+
+[Alpha]
+"k"="v"
+`)
+
+	var err error
+	out := testutil.CaptureStdout(t, func() { err = dispatch([]string{"cellar", "registry", "canon", in}) })
+	if err != nil {
+		t.Fatalf("canon: %v", err)
+	}
+	if !strings.Contains(out, "WINE REGISTRY Version 2") {
+		t.Fatalf("canon printed no hive header:\n%s", out)
+	}
+	if strings.Index(out, "[Alpha]") > strings.Index(out, "[Zeta]") {
+		t.Errorf("canon output is not sorted:\n%s", out)
+	}
+	if strings.Contains(out, "1700") {
+		t.Errorf("canon kept a timestamp:\n%s", out)
+	}
+}
+
+func TestRegistryDiffIdenticalIsEmpty(t *testing.T) {
+	t.Setenv("WIN_ROOT", t.TempDir())
+	body := `WINE REGISTRY Version 2
+#arch=win64
+
+[Software\App] 1700000000
+"v"=dword:00000001
+`
+	a := writeTemp(t, "a.reg", body)
+	b := writeTemp(t, "b.reg", body)
+
+	var err error
+	out := testutil.CaptureStdout(t, func() {
+		err = dispatch([]string{"cellar", "registry", "diff", "--root", "HKLM/Software/App", a, b})
+	})
+	if err != nil {
+		t.Fatalf("diff: %v", err)
+	}
+	for _, want := range []string{"added keys:    0", "removed keys:  0", "value changes: 0"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("diff output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// TestRegistryAbsorbIsAdditiveAcrossSessions is the CLI-level regression for the
+// bug that shipped in the shell version: a second session whose hive holds only
+// its own write must not wipe the first session's fragment values.
+func TestRegistryAbsorbIsAdditiveAcrossSessions(t *testing.T) {
+	t.Setenv("WIN_ROOT", t.TempDir())
+	dir := t.TempDir()
+
+	base := filepath.Join(dir, "base.reg")
+	if err := os.WriteFile(base, []byte("WINE REGISTRY Version 2\n#arch=win64\n\n[Software\\DemoApp] 1700000000\n\"Preset\"=dword:00000001\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s1 := filepath.Join(dir, "s1.reg")
+	if err := os.WriteFile(s1, []byte("WINE REGISTRY Version 2\n#arch=win64\n\n[Software\\DemoApp] 1700000001\n\"Preset\"=dword:00000001\n\"Licence\"=\"ABC-123\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s2 := filepath.Join(dir, "s2.reg")
+	if err := os.WriteFile(s2, []byte("WINE REGISTRY Version 2\n#arch=win64\n\n[Software\\DemoApp] 1700000002\n\"Preset\"=dword:00000001\n\"Patch\"=\"v2\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	frag := filepath.Join(dir, "DemoApp.reg")
+
+	for _, current := range []string{s1, s2} {
+		var err error
+		out := testutil.CaptureStdout(t, func() {
+			err = dispatch([]string{"cellar", "registry", "absorb", "--base", base, "--current", current, "--fragment", frag})
+		})
+		if err != nil {
+			t.Fatalf("absorb %s: %v\n%s", filepath.Base(current), err, out)
+		}
+	}
+
+	absorbed, err := os.ReadFile(frag)
+	if err != nil {
+		t.Fatalf("fragment not written: %v", err)
+	}
+	for _, want := range []string{"Licence", "Patch"} {
+		if !strings.Contains(string(absorbed), want) {
+			t.Errorf("fragment lost %q after the second session:\n%s", want, absorbed)
+		}
+	}
+	if strings.Contains(string(absorbed), "Preset") {
+		t.Errorf("fragment recorded a value that predates the baseline:\n%s", absorbed)
+	}
+}
+
+func TestRegistryAbsorbWritesNothingForNoise(t *testing.T) {
+	t.Setenv("WIN_ROOT", t.TempDir())
+	dir := t.TempDir()
+
+	base := filepath.Join(dir, "base.reg")
+	if err := os.WriteFile(base, []byte("WINE REGISTRY Version 2\n#arch=win64\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// only Wine's own churn: nothing should be written
+	current := filepath.Join(dir, "cur.reg")
+	noisy := "WINE REGISTRY Version 2\n#arch=win64\n\n[Software\\\\Wine\\\\Fonts] 1\n\"x\"=dword:00000001\n"
+	if err := os.WriteFile(current, []byte(noisy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	frag := filepath.Join(dir, "frag.reg")
+
+	var err error
+	out := testutil.CaptureStdout(t, func() {
+		err = dispatch([]string{"cellar", "registry", "absorb", "--base", base, "--current", current, "--fragment", frag})
+	})
+	if err != nil {
+		t.Fatalf("absorb: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "no registry change") {
+		t.Errorf("expected a no-change report, got %q", out)
+	}
+	if _, err := os.Stat(frag); !os.IsNotExist(err) {
+		t.Error("a fragment file was written for ignored noise")
+	}
+}
+
+func TestMigrateAppDataApplyRequiresSelection(t *testing.T) {
+	t.Setenv("WIN_ROOT", t.TempDir())
+	err := dispatch([]string{"cellar", "migrate-appdata", "--apply", "whatever"})
+	if err == nil || !strings.Contains(err.Error(), "--all or --only") {
+		t.Fatalf("got %v, want a --all/--only error", err)
+	}
+}
+
+func TestComposeUnknownPrefixFails(t *testing.T) {
+	t.Setenv("WIN_ROOT", t.TempDir())
+	err := dispatch([]string{"cellar", "compose", "-n", "no-such-prefix"})
+	if err == nil {
+		t.Fatal("compose on an unknown prefix returned no error")
+	}
+}
+
+func TestRunUnknownPrefixFails(t *testing.T) {
+	t.Setenv("WIN_ROOT", t.TempDir())
+	err := dispatch([]string{"cellar", "run", "-n", "no-such-prefix"})
+	if err == nil {
+		t.Fatal("run on an unknown prefix returned no error")
+	}
+}
+
+// --- status / verify / sync ------------------------------------------------
+
+func addPrefix(t *testing.T, cfh internal.CellarFH, name string) {
+	t.Helper()
+	prefix := filepath.Join(cfh.Prefixes, name)
+	if err := os.MkdirAll(filepath.Join(prefix, "drive_c/windows/system32"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(prefix, "system.reg"), []byte("WINE REGISTRY Version 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := internal.NewManifest(cfh, name, "System/Wine/11.18")
+	if err := m.Save(filepath.Join(cfh.Manifests, name+".toml")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStatusCommandOutput(t *testing.T) {
+	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	addPrefix(t, cfh, "demo")
+
+	var err error
+	out := testutil.CaptureStdout(t, func() { err = dispatch([]string{"cellar", "status", "--no-sizes"}) })
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if !strings.Contains(out, "PREFIX") {
+		t.Fatalf("no table header:\n%s", out)
+	}
+	if !strings.Contains(out, "demo") {
+		t.Fatalf("prefix row missing:\n%s", out)
+	}
+	if strings.Contains(out, "pool usage") {
+		t.Errorf("--no-sizes still printed pool usage:\n%s", out)
+	}
+}
+
+func TestStatusAppsViewCommand(t *testing.T) {
+	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	addPrefix(t, cfh, "demo")
+	m, err := internal.LoadManifestByArg(cfh, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Apps = []internal.ManifestApp{{Name: "Editor", Path: "Applications/Editor", Exe: "editor.exe"}}
+	if err := m.Save(filepath.Join(cfh.Manifests, "demo.toml")); err != nil {
+		t.Fatal(err)
+	}
+
+	var runErr error
+	out := testutil.CaptureStdout(t, func() { runErr = dispatch([]string{"cellar", "status", "--apps"}) })
+	if runErr != nil {
+		t.Fatalf("status --apps: %v", runErr)
+	}
+	if !strings.Contains(out, "Editor") || !strings.Contains(out, "demo(apps)") {
+		t.Fatalf("apps view missing ownership:\n%s", out)
+	}
+}
+
+func TestVerifyCommandExitCode(t *testing.T) {
+	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	addPrefix(t, cfh, "demo")
+
+	var err error
+	_ = testutil.CaptureStdout(t, func() { err = dispatch([]string{"cellar", "verify"}) })
+	// the prefix has no runner on disk, so this must fail loudly
+	if err == nil {
+		t.Fatal("verify on a prefix with no runner returned success")
+	}
+
+	// a completely empty pool is healthy
+	empty := internal.NewCellarFH(testutil.NewPool(t))
+	_ = testutil.CaptureStdout(t, func() { err = dispatch([]string{"cellar", "verify"}) })
+	if err != nil {
+		t.Fatalf("verify on an empty pool failed: %v", err)
+	}
+	_ = empty
+}
+
+func TestSyncCommandIsDryByDefault(t *testing.T) {
+	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	for _, rel := range []string{"Applications/A/lib/foo.dll", "Applications/B/lib/foo.dll"} {
+		path := filepath.Join(cfh.Root, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, make([]byte, 8192), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var err error
+	_ = testutil.CaptureStdout(t, func() {
+		err = dispatch([]string{"cellar", "sync", "--no-refresh-prefixes"})
+	})
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+
+	info, statErr := os.Stat(filepath.Join(cfh.Applications, "A/lib/foo.dll"))
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("no stat_t")
+	}
+	if st.Nlink != 1 {
+		t.Errorf("sync without --apply linked files (nlink=%d)", st.Nlink)
+	}
+}
+
+func TestSyncCommandRejectsStrayArgs(t *testing.T) {
+	internal.NewCellarFH(testutil.NewPool(t))
+	err := dispatch([]string{"cellar", "sync", "unexpected"})
+	if err == nil || !strings.Contains(err.Error(), "unexpected argument") {
+		t.Fatalf("got %v, want an unexpected-argument error", err)
+	}
+}
+
+func TestMountSessionHiddenSubcommand(t *testing.T) {
+	// runOverlayNamespace re-execs the binary as `cellar __mount-session ...`;
+	// a truncated invocation must fail loudly instead of mounting something.
+	internal.NewCellarFH(testutil.NewPool(t))
+	err := dispatch([]string{"cellar", "__mount-session", "sess", "prefix"})
+	if err == nil {
+		t.Fatal("a short __mount-session argument list was accepted")
+	}
+	if !strings.Contains(err.Error(), "__mount-session") {
+		t.Fatalf("error does not name the subcommand: %v", err)
+	}
+}
+
+func TestUnknownSubcommandIsAnError(t *testing.T) {
+	internal.NewCellarFH(testutil.NewPool(t))
+	err := dispatch([]string{"cellar", "definitely-not-a-verb"})
+	if err == nil {
+		t.Fatal("an unknown subcommand returned no error")
+	}
+}
