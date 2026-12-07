@@ -98,10 +98,12 @@ runtime/prefix hygiene rules below exist at all.
 │   │   ├── Public/               ProgramData
 │   │   └── Registries/<app>/     per-app registry fragments (System, User)
 │   ├── Prefixes/                 prefix-scoped state
-│   │   └── Registries/<prefix>/  fragments captured for a whole prefix
+│   │   ├── Registries/<prefix>/  fragments captured for a whole prefix
+│   │   ├── Baselines/<prefix>/   compose-time hives (today: Cache/Base/, wrong place)
+│   │   └── Profile/<prefix>/     externalised %USERPROFILE% dirs (planned)
 │   └── Cache/                    everything here must be safe to delete
 │       ├── Temp/<prefix>/        windows/temp and AppData/Local/Temp target
-│       └── Base/<prefix>.*.reg   fold baseline (see below: it is not cache)
+│       └── Base/<prefix>.*.reg   fold baseline — not cache, see below
 ├── Unix/                         host directories exposed to Windows apps
 └── User/                         the single home a sandboxed app sees
 ```
@@ -124,17 +126,58 @@ Invariants:
 
 ## What lives under Support
 
-`Support/` is keyed by **who owns the state**, not by which tool wrote it:
+Three places a fact can live, and the rule for choosing between them:
+
+> **A manifest field** is justified when the fact is *unobservable* from the pool.
+> **A hierarchy entry** is justified when the fact is a *new kind* of state, and
+> `verify` can check its placement.
+> **Everything else** should be recovered by the mechanism, because anything
+> written twice drifts.
+
+That ordering matters. A field is bookkeeping a person has to maintain; a
+directory that exists is self-describing. The manifest should stay
+**regenerable from the pool by `import`**: `runner`, `arch`, `apps` and
+`appdata` all are, because they leave traces (a symlink, an installed tree, a
+fragment). A field that `import` cannot reproduce makes the manifest
+irreplaceable, so it has to be rare and explicit.
+
+### When a directory is the declaration
+
+The same question applies to the manifest, and the answer is to add a *field* only
+when the pool cannot already say the same thing. The test for a manifest key is:
+
+1. **It changes what a command does**, not what a person would like noted.
+2. **It cannot be derived from the pool.** Anything readable from the filesystem
+   belongs in the filesystem, because a declaration that disagrees with reality is
+   the drift this design exists to remove. This is the same reason attribution is
+   structural (see registry fragments) rather than an allowlist in a config file.
+3. **It varies per prefix or per app.** A value every manifest would set to the
+   same thing is a default, an environment variable, or a convention — not a key.
+
+Worked example, preserving `Documents` across `--rebuild`: **no manifest field.**
+The rule is that `Support/Prefixes/Profile/<prefix>/<name>` is linked into the
+prefix's user profile as `<name>`. The presence of the directory *is* the
+declaration, so `compose` reconciles it in both directions with no list to keep in
+sync: a directory someone created is linked on the next compose, and one they
+deleted stops being linked. `preserve = ["Documents"]` would have been a second
+copy of the same fact, and the copy would drift.
+
+The escape hatch is `[env]`, because intent that has no on-disk footprint cannot be
+derived from anything: `DXVK_HUD = "fps"` has to be written down somewhere. Keep it
+small, validated, and the last resort — not a place to restate what `compose`
+already computes from components.
+
+`Support/` is keyed by **who owns the state**:
 
 | Bucket | Owner | Contents |
 | --- | --- | --- |
 | `Applications/<app>/` | one application | payloads, AppData buckets |
-| `Applications/Registries/<app>/` | one application | registry fragments a session folded |
+| `Applications/Registries/<app>/` | one application | fragments a session folded |
 | `Prefixes/<prefix>/` | one prefix | state that belongs to the prefix as a whole |
 | `Cache/` | nobody | anything reconstructible |
 | `User/` | the Windows user | the single `$HOME` a sandboxed app sees |
 
-A path earns a place under `Prefixes/` only if **all three** hold:
+Three tests for a place under `Prefixes/`, all of which must hold:
 
 1. **Irrecoverable.** Nothing regenerates it. If `compose` can recreate it, it is
    cache and belongs in `Cache/`.
@@ -144,75 +187,53 @@ A path earns a place under `Prefixes/` only if **all three** hold:
    the user (`User/`). State that is really per-app or per-user does not become
    prefix state by being convenient.
 
-### When a directory is the declaration
-
-The same question applies to the manifest, and the answer is to add a *field* only
-when the pool cannot already say the same thing. A field is bookkeeping a person
-has to maintain; a directory that exists is self-describing. So the test for a
-manifest key is:
-
-1. **It changes what a command does**, not what a person would like noted.
-2. **It cannot be derived from the pool.** Anything readable from the filesystem
-   belongs in the filesystem, because a declaration that disagrees with reality is
-   the drift this design exists to remove. This is the same reason attribution is
-   structural (§ registry fragments) rather than an allowlist in a config file.
-3. **It varies per prefix or per app.** A value every manifest would set to the
-   same thing is a default, an environment variable, or a convention — not a key.
-
-Worked example, preserving `Documents` across `--rebuild`: **no manifest field.**
-The rule is `Support/Prefixes/Profile/<prefix>/<name>` is linked into the prefix's
-user profile as `<name>`. The presence of the directory *is* the declaration, so
-`compose` reconciles it in both directions with no list to keep in sync: a
-directory someone created is linked on the next compose, and one they deleted
-stops being linked. `preserve = ["Documents"]` would have been a second copy of
-the same fact, and the copy would drift.
-
-The escape hatch is `[env]`, because intent that has no on-disk footprint cannot
-be derived from anything: `DXVK_HUD = "fps"` has to be written down somewhere.
-Keep it small, validated, and the last resort — not a place to restate what
-`compose` already computes from components.
-
-The rule exists to stop `Prefixes/` becoming a drawer, so every entry states what
-breaks without it:
+Every entry states what breaks without it:
 
 | Path | If deleted |
 | --- | --- |
-| `Prefixes/Registries/<prefix>/{System,User}.reg` | `compose` seeds nothing back; `--rebuild` loses the captured state; `verify` reports the prefix as undescribed |
-| `Cache/Base/<prefix>.{system,user}.reg` | **(should not be possible)** every later fold fails — `absorb` needs the baseline to compute a delta — and `InspectDrift` cannot measure anything. This is state wearing a cache's name, and it is why `Baselines/` under `Prefixes/` is the intended home. |
-| `Cache/Temp/<prefix>/` | nothing: compose recreates it |
-| `Cache/` as a whole | nothing, once baselines move out. That is the invariant to test, not to assume. |
+| `Prefixes/Registries/<prefix>/{System,User}.reg` | `compose` seeds nothing back, `--rebuild` loses the captured state, `verify` calls the prefix undescribed |
+| `Prefixes/Baselines/<prefix>/{system,user}.reg` | every later fold fails — `absorb` needs the baseline to compute a delta — and `InspectDrift` cannot measure anything. **Today this lives in `Cache/Base/`, which is the bug** |
+| `Prefixes/Profile/<prefix>/` | the user's `Documents` / `Saved Games` for that prefix; the symlinks inside the prefix dangle and `verify` fails |
+| `Cache/Temp/<prefix>/` | nothing; compose recreates it |
+| `Cache/` as a whole | nothing, once baselines move out. That is an invariant to test, not to assume. |
 
-Considered and **not** adopted under `Prefixes/`:
+Two names, deliberately different, because they name different things: a
+**baseline** is a registry snapshot (`system.reg`, `user.reg` taken at compose
+time), a **profile** is the set of `%USERPROFILE%` directories a prefix keeps
+across rebuilds. "Base" was ambiguous — it read as either, and the fold baseline
+ended up in the cache because of it.
 
-- **`Homes/<prefix>/`** — a per-prefix `$HOME`. It fails test 2: nothing breaks if
-  it is absent, and it multiplies the one home that the pool deliberately shares,
-  which is most of the disk saving. It also fixes less than it appears to:
-  `Documents` and `Saved Games` are `%USERPROFILE%\…` *inside* the prefix, not
-  under `$HOME`, so only `$HOME`-using apps benefit. `home_bind` stays a free
-  manifest path; a manifest may point it anywhere, including a directory it
-  creates itself, without the layout growing a field for it.
-- **`Overrides/<prefix>/`** — drop-ins such as `dxvk.conf`. Fails test 2 today:
-  no code reads them, and DXVK looks beside the executable or at
-  `DXVK_CONFIG_FILE`, so a game's conf already has a durable home next to its
-  payload in `Applications/<app>/`. Prefix-wide knobs need `run` to export them
-  before they need a directory, and the smallest form is an `[env]` table — the
-  one manifest key that passes "cannot be derived" above, because intent with no
-  on-disk footprint has to be written down.
-- **`Logs/<prefix>/`** — fails tests 1 and 2, and is the fastest-growing thing
-  that could land in the one bucket labelled "never delete this". Sessions run on
-  tmpfs and deliberately leave nothing behind. If logs are wanted, they are cache:
-  `Cache/Logs/<prefix>/`, size-capped, switched on by a flag, removed by `gc`.
-- Hardlinks only work within one filesystem. A pool on the root ext-family
-  filesystem and a home on btrfs means moves between them are copies — cheap
-  enough to be worth not papering over.
+### Considered, and why it is not a field or a directory
 
-**No `~/.wine`, no bare `wine`.** The path guard at `~/.local/bin/wine` resolves
-`WINEPREFIX` with `realpath`, blocks a call with no prefix (which would spawn
-`~/.wine`), and blocks access to `Prefixes/` unless `CELLAR_ACTIVE=1`, which
-`run` and `compose` export. The monolith default is therefore unreachable by
-accident. The guard cannot cover an absolute-path call to
-`<runner>/bin/wine`; that is how a stray `~/.wine` reappeared during testing, and
-why `verify` warns or fails on one.
+- **Preserved profile directories** (`Documents`, `Saved Games`, …). The idea is
+  right and a `preserve = [...]` manifest field is wrong: once composed, the fact
+  exists as a symlink into `Prefixes/Profile/<prefix>/`, so a field would be a
+  second, staler answer to "is this preserved?". Mechanism instead: `compose`
+  keeps any profile directory that is already a symlink into the pool, `import`
+  reads that fact back, and a one-time `migrate-appdata --profile` moves it out
+  and links it back — the same move-out/symlink-back that already handles
+  AppData. Nothing to declare.
+- **Per-prefix `$HOME`** (`Homes/<prefix>/`). Fails test 2, and fixes less than
+  it appears to: `Documents` and `Saved Games` are `%USERPROFILE%\…` *inside*
+  the prefix, not under `$HOME`. Sharing one home is a feature and most of the
+  disk saving. `home_bind` stays a free manifest path; point it anywhere and own
+  the consequences.
+- **Config drop-ins** (`Overrides/<prefix>/`, e.g. `dxvk.conf`). DXVK looks beside
+  the executable or at `DXVK_CONFIG_FILE`, so a game's conf already has a durable,
+  shared home beside its payload in `Applications/<app>/`. Prefix-wide knobs are
+  the unobservable case, so they are the legitimate use of `[env]` — bounded by
+  refusing keys the mechanism owns (`WINEPREFIX`, `HOME`, `WINEDLLOVERRIDES`,
+  `DISPLAY`) so nothing is specified twice.
+- **Logs** (`Logs/<prefix>/`). Fails tests 1 and 2, and would be the
+  fastest-growing occupant of the one bucket labelled never-delete. Sessions run
+  on tmpfs and deliberately leave nothing behind; if retention is wanted it is
+  cache (`Cache/Logs/<prefix>/`, capped, flag-enabled, `gc`-collected).
+
+The enforcement, so this stays true rather than aspirational: `verify` compares
+declaration with reality (declared app with no fragment, fragment for an app that
+is not declared, `home_bind` that does not exist, symlink pointing outside the
+pool), and an `import` round-trip test keeps the manifest regenerable — a field
+that `import` cannot reproduce shows up there as a field that should not exist.
 
 ## Manifests are data
 
@@ -381,7 +402,7 @@ inside Windows Sandbox.
 ```text
 S = /run/user/<uid>/cellar/<prefix>/<app>        tmpfs mountpoint
 compose: seed fragments
-         cp hives -> Support/Cache/Base/<prefix>.{system,user}.reg
+         cp hives -> Prefixes/Baselines/<prefix>/{system,user}.reg   (today: Cache/Base/)
          symlink windows/temp + AppData/Local/Temp -> Support/Cache/Temp/<prefix>/
 
 run (one namespace does all of it):
