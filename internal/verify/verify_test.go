@@ -352,3 +352,35 @@ func TestVerifyIsQuietWhenFragmentsCoverTheState(t *testing.T) {
 		t.Errorf("fragments exist but were reported missing:\n%s", out)
 	}
 }
+
+// A whole-prefix capture describes state, so it is not drift.
+func TestPrefixFragmentCountsAsDescribedState(t *testing.T) {
+	cfh, _ := composeDriftFixture(t, map[string]map[string]string{
+		`Software\InstalledByHand`: {"licence": `"yes"`},
+	})
+
+	out := testutil.CaptureStderr(t, func() {
+		if err := Run(cfh, Options{Names: []string{"pet"}}); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	})
+	if !strings.Contains(out, "written outside a session") {
+		t.Fatalf("fixture should start as drift:\n%s", out)
+	}
+
+	// capture exactly what the prefix holds beyond its core
+	testutil.Hive(t, filepath.Join(cfh.SupportPrefixesRegistries, "pet", "User.reg"),
+		`Software\InstalledByHand`, map[string]string{"licence": `"yes"`})
+
+	out = testutil.CaptureStderr(t, func() {
+		if err := Run(cfh, Options{Names: []string{"pet"}}); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	})
+	if strings.Contains(out, "written outside a session") {
+		t.Errorf("a captured prefix still reports drift:\n%s", out)
+	}
+	if strings.Contains(out, "no registry fragments") {
+		t.Errorf("the prefix scoped fragment was not counted:\n%s", out)
+	}
+}

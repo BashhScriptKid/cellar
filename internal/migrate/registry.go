@@ -114,15 +114,13 @@ func CaptureRegistry(cfh internal.CellarFH, opts CaptureRegistryOptions) (Captur
 // a throwaway wineboot prefix using the same runner/arch so default Wine keys
 // are excluded from the captured fragment.
 func resolveOrBuildBaseline(cfh internal.CellarFH, opts CaptureRegistryOptions) (sysBase, usrBase string, cleanup func(), err error) {
-	for _, baseDir := range []string{
-		filepath.Join(cfh.SupportCaches, "Base"),
-		filepath.Join(cfh.Support, "Cache", "Base"),
-	} {
-		s := filepath.Join(baseDir, opts.PrefixName+".system.reg")
-		u := filepath.Join(baseDir, opts.PrefixName+".user.reg")
-		if internal.FileExists(s) && internal.FileExists(u) {
-			return s, u, nil, nil
-		}
+	// The core is the reference: Support/Prefixes/Core/<prefix>/{system,user}.reg.
+	// Nothing else may stand in for it, or a capture would compare the prefix
+	// against a different wineboot than the one it was built from.
+	s := cfh.CoreHive(opts.PrefixName, "system")
+	u := cfh.CoreHive(opts.PrefixName, "user")
+	if internal.FileExists(s) && internal.FileExists(u) {
+		return s, u, nil, nil
 	}
 
 	runnerRel := opts.Runner
@@ -130,6 +128,11 @@ func resolveOrBuildBaseline(cfh internal.CellarFH, opts CaptureRegistryOptions) 
 		runnerRel = internal.GetDefaultWineRuntime(cfh.System)
 	}
 	if runnerRel == "" || opts.DryRun {
+		if opts.DryRun {
+			// Without a baseline every key looks non-default; say so rather than
+			// printing a number nobody should believe.
+			fmt.Fprintln(os.Stderr, "capture: no core and no baseline built in a dry run; the counts below are upper bounds")
+		}
 		return "", "", nil, nil
 	}
 

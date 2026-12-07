@@ -146,6 +146,8 @@ func runSubcommand(cfh internal.CellarFH, cli ParsedCLI) error {
 		return cmdMigrate(cfh, cli.SubcommandFlags)
 	case "migrate-appdata":
 		return cmdMigrateAppData(cfh, cli.SubcommandFlags)
+	case "capture":
+		return cmdCapture(cfh, cli.SubcommandFlags)
 	case "migrate-core":
 		return cmdMigrateCore(cfh, cli.SubcommandFlags)
 	case "registry":
@@ -222,6 +224,7 @@ commands:
   migrate           relocate an existing Wine prefix into /Windows/Prefixes
   migrate-appdata   externalize AppData/ProgramData into /Windows/Support
   migrate-core      move fold references out of Support/Cache into Support/Prefixes/Core
+  capture           record what a prefix holds beyond its core, so --rebuild restores it
   registry          inspect, diff, fold, absorb, or merge Wine .reg hives
 `)
 }
@@ -421,6 +424,49 @@ func cmdImport(cfh internal.CellarFH, args []string) error {
 		Force:        *force,
 		DryRun:       *dryRun,
 	})
+}
+
+// --- capture ---------------------------------------------------------------
+
+func cmdCapture(cfh internal.CellarFH, args []string) error {
+	fs := flag.NewFlagSet("capture", flag.ExitOnError)
+	dryRun := fs.Bool("dry-run", false, "print actions, change nothing")
+	fs.BoolVar(dryRun, "n", false, "print actions, change nothing")
+	parseVerbFlags(fs, args)
+
+	if fs.NArg() < 1 {
+		return fmt.Errorf("usage: cellar capture [-n] <prefix>...")
+	}
+
+	for _, arg := range fs.Args() {
+		name, err := internal.NameFromArg(arg)
+		if err != nil {
+			return err
+		}
+		prefixDir := filepath.Join(cfh.Prefixes, name)
+		if !internal.IsWinePrefix(prefixDir) {
+			return fmt.Errorf("%s: not a composed prefix at %s", name, prefixDir)
+		}
+
+		res, err := migrate.CaptureRegistry(cfh, migrate.CaptureRegistryOptions{
+			PrefixName: name,
+			PrefixDir:  prefixDir,
+			DryRun:     *dryRun,
+		})
+		if err != nil {
+			return err
+		}
+		if res.KeysCaptured == 0 && res.ValuesCaptured == 0 {
+			fmt.Fprintf(os.Stderr, "capture: %s: nothing beyond the core, no fragment written\n", name)
+			continue
+		}
+		if !*dryRun {
+			fmt.Printf("capture: %s: %d keys, %d values -> %s\n",
+				name, res.KeysCaptured, res.ValuesCaptured,
+				filepath.Join(cfh.SupportPrefixesRegistries, name))
+		}
+	}
+	return nil
 }
 
 // --- migrate-core ----------------------------------------------------------

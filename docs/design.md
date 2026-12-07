@@ -343,7 +343,11 @@ reports, so the number is visible long before the flag is reached.
 Rules:
 
 - Seeding happens in `compose`, for every app named in `[[apps]]` or
-  `[[appdata]]`.
+  `[[appdata]]`, and for a whole-prefix capture in
+  `Support/Prefixes/Registries/<prefix>/` — the state a prefix had before it was
+  described per app. `cellar capture` writes that capture; it records the delta
+  against the core, so it describes a prefix without restating what `compose`
+  installs.
 - `flock` per *(prefix, app)*: an app cannot race itself; different apps may run
   concurrently against one prefix.
 - A crashed session leaves nothing to clean up: the upper layer lives on tmpfs

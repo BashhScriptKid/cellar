@@ -354,3 +354,56 @@ func TestMigrateCoreKeepsARealCore(t *testing.T) {
 		t.Error("migration deleted a file it did not migrate")
 	}
 }
+
+// Capture writes what a prefix holds beyond its core, where compose seeds from.
+func TestCaptureRegistryWritesAPrefixFragment(t *testing.T) {
+	cfh := mustPool(t)
+	prefix := filepath.Join(cfh.Prefixes, "pet")
+	testutil.MakePrefix(t, prefix)
+
+	// the core says one key; the live prefix has that key and another
+	core := cfh.CoreDir("pet")
+	testutil.Hive(t, filepath.Join(core, "user.reg"), `Software\Pet`, map[string]string{"base": `"1"`})
+	testutil.Hive(t, filepath.Join(core, "system.reg"), `Software\Pet`, map[string]string{"base": `"1"`})
+	testutil.Hive(t, filepath.Join(prefix, "user.reg"), `Software\Pet`, map[string]string{"base": `"1"`, "licence": `"abc"`})
+	testutil.Hive(t, filepath.Join(prefix, "system.reg"), `Software\Pet`, map[string]string{"base": `"1"`})
+
+	res, err := CaptureRegistry(cfh, CaptureRegistryOptions{
+		PrefixName: "pet",
+		PrefixDir:  prefix,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.KeysCaptured == 0 && res.ValuesCaptured == 0 {
+		t.Fatal("nothing captured from a prefix that had a new value")
+	}
+
+	frag := filepath.Join(cfh.SupportPrefixesRegistries, "pet", "User.reg")
+	got := testutil.ReadFile(t, frag)
+	if !strings.Contains(got, "licence") {
+		t.Errorf("captured fragment is missing the added value:\n%s", got)
+	}
+	if strings.Contains(got, `"base"`) {
+		t.Errorf("captured fragment restates the core instead of the delta:\n%s", got)
+	}
+}
+
+// Dry run must not write anything.
+func TestCaptureRegistryDryRunWritesNothing(t *testing.T) {
+	cfh := mustPool(t)
+	prefix := filepath.Join(cfh.Prefixes, "pet")
+	testutil.MakePrefix(t, prefix)
+	testutil.Hive(t, filepath.Join(cfh.CoreDir("pet"), "user.reg"), `Software\Pet`, map[string]string{"base": `"1"`})
+	testutil.Hive(t, filepath.Join(prefix, "user.reg"), `Software\Pet`, map[string]string{"base": `"1"`, "x": `"2"`})
+
+	before := testutil.PoolSnapshot(t, cfh.Root)
+	if _, err := CaptureRegistry(cfh, CaptureRegistryOptions{
+		PrefixName: "pet", PrefixDir: prefix, DryRun: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if diffs := testutil.DiffSnapshots(before, testutil.PoolSnapshot(t, cfh.Root)); len(diffs) != 0 {
+		t.Errorf("dry run wrote something:\n  %s", strings.Join(diffs, "\n  "))
+	}
+}

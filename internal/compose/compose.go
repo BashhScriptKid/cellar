@@ -167,6 +167,9 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	if !opts.DryRun {
 		_ = runWineEnv(prefix, "", wineServer, "-w")
 	}
+	if err := seedPrefixFragment(cfh, prefix, m, opts.DryRun); err != nil {
+		return err
+	}
 	if err := seedRegistries(cfh, prefix, m, opts.DryRun); err != nil {
 		return err
 	}
@@ -249,6 +252,31 @@ func linkAppDataEntries(cfh internal.CellarFH, prefix, userDir string, m interna
 			if err := linkAppData(cfh, entry.ProgramData, filepath.Join(prefix, "drive_c/ProgramData", entry.App), dryRun); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// seedPrefixFragment applies a whole-prefix capture — the state a prefix had
+// before Cellar described it per app — from Support/Prefixes/Registries/<prefix>.
+// Additive like every other seed: it adds keys, never prunes the hive.
+func seedPrefixFragment(cfh internal.CellarFH, prefix string, m internal.Manifest, dryRun bool) error {
+	fragDir := filepath.Join(cfh.SupportPrefixesRegistries, m.Prefix)
+	for _, h := range []struct{ frag, hive, scope string }{
+		{"System.reg", filepath.Join(prefix, "system.reg"), "HKLM"},
+		{"User.reg", filepath.Join(prefix, "user.reg"), "HKCU"},
+	} {
+		src := filepath.Join(fragDir, h.frag)
+		if st, err := os.Stat(src); err != nil || st.IsDir() {
+			continue
+		}
+		fmt.Fprintf(os.Stderr, "compose: seeding prefix fragment: %s/%s\n", m.Prefix, h.frag)
+		if dryRun {
+			fmt.Fprintf(os.Stderr, "+ registry merge %s %s --root %s --apply\n", src, h.hive, h.scope)
+			continue
+		}
+		if err := mergeFragmentInProcess(src, h.hive, h.scope); err != nil {
+			return fmt.Errorf("seed prefix fragment %s/%s: %w", m.Prefix, h.frag, err)
 		}
 	}
 	return nil

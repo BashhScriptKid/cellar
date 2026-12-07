@@ -79,6 +79,19 @@ func InspectDrift(cfh CellarFH, m Manifest, prefixDir string) DriftReport {
 		}
 	}
 
+	// A whole-prefix capture describes state just as an app fragment does.
+	for _, h := range []struct {
+		name  string
+		scope *[]string
+	}{
+		{"System.reg", &sysFrags},
+		{"User.reg", &usrFrags},
+	} {
+		if f := filepath.Join(cfh.SupportPrefixesRegistries, prefixName, h.name); FileExists(f) {
+			*h.scope = append(*h.scope, f)
+		}
+	}
+
 	sysBase := resolveBaselineHive(cfh, prefixName, "system")
 	usrBase := resolveBaselineHive(cfh, prefixName, "user")
 	if sysBase == "" || usrBase == "" {
@@ -186,6 +199,10 @@ func scanUnlinkedAppData(prefixDir string) []string {
 
 // fragmentsExist reports whether any declared app has a registry fragment yet.
 func fragmentsExist(cfh CellarFH, m Manifest) bool {
+	if FileExists(filepath.Join(cfh.SupportPrefixesRegistries, m.Prefix, "System.reg")) ||
+		FileExists(filepath.Join(cfh.SupportPrefixesRegistries, m.Prefix, "User.reg")) {
+		return true
+	}
 	for _, app := range m.Apps {
 		if app.Name == "" {
 			continue

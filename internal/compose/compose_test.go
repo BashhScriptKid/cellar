@@ -349,3 +349,35 @@ func TestCoreHiveHasNoLegacyFallback(t *testing.T) {
 		t.Fatal("CoreHive should not create anything")
 	}
 }
+
+// A whole-prefix capture has to be applied, or capture is inert: compose seeds
+// Support/Prefixes/Registries/<prefix> into the prefix hives.
+func TestComposeSeedsAPrefixFragment(t *testing.T) {
+	cfh := mustPool(t)
+	prefix := filepath.Join(cfh.Prefixes, "pet")
+	testutil.MakePrefix(t, prefix)
+	m := internal.NewManifest(cfh, "pet", "System/Wine/11.18")
+
+	testutil.Hive(t, filepath.Join(cfh.SupportPrefixesRegistries, "pet", "User.reg"),
+		`Software\Captured`, map[string]string{"licence": `"abc"`})
+	testutil.Hive(t, filepath.Join(cfh.SupportPrefixesRegistries, "pet", "System.reg"),
+		`Software\Captured`, map[string]string{"machine": `"yes"`})
+
+	if err := seedPrefixFragment(cfh, prefix, m, false); err != nil {
+		t.Fatal(err)
+	}
+	for hive, want := range map[string]string{"user.reg": "licence", "system.reg": "machine"} {
+		got := testutil.ReadFile(t, filepath.Join(prefix, hive))
+		if !strings.Contains(got, want) {
+			t.Errorf("%s did not get the captured value %q:\n%s", hive, want, got)
+		}
+	}
+
+	// and it does not prune what the hive already holds
+	if err := seedPrefixFragment(cfh, prefix, m, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := testutil.ReadFile(t, filepath.Join(prefix, "user.reg")); !strings.Contains(got, "licence") {
+		t.Error("re-seeding dropped the value")
+	}
+}

@@ -102,6 +102,7 @@ That means it can be validated (`cellar verify`), generated (`cellar import`), d
 | `cellar migrate <src> <name>` | Move a prefix into the pool and repair its links |
 | `cellar migrate-appdata <prefix>` | Move AppData out and symlink it back |
 | `cellar migrate-core [prefix…]` | Move fold references from `Support/Cache/Base` into `Support/Prefixes/Core` |
+| `cellar capture <prefix>` | Record what a prefix holds beyond its core, so `--rebuild` can restore it |
 | `cellar registry <parse\|canon\|diff\|fold\|merge\|absorb>` | Inspect and reconcile Wine `.reg` hives |
 
 Destructive commands (`sync`, `migrate-appdata`, `migrate`) **default to a dry run**; nothing changes without `--apply` or an explicit mode.
