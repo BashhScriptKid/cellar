@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -28,75 +29,130 @@ func (m *multiFlag) Set(v string) error {
 	return nil
 }
 
+type ParsedCLI struct {
+	MainFlags        []string
+	Subcommand       string
+	SubcommandFlags  []string
+	PassthroughFlags []string
+}
+
+var multicallCommands = map[string]bool{
+	"new": true, "compose": true, "run": true, "status": true,
+	"verify": true, "sync": true, "import": true, "migrate": true,
+	"migrate-appdata": true, "registry": true,
+}
+
+func parseCLI(argv []string) ParsedCLI {
+	var out ParsedCLI
+	if len(argv) == 0 {
+		return out
+	}
+
+	raw := argv[1:]
+	if sep := slices.Index(raw, "--"); sep >= 0 {
+		out.PassthroughFlags = append([]string(nil), raw[sep+1:]...)
+		raw = raw[:sep]
+	}
+
+	invoked := filepath.Base(argv[0])
+	if multicallCommands[invoked] {
+		out.Subcommand = invoked
+		out.SubcommandFlags = raw
+		return out
+	}
+
+	subIdx := -1
+	for i := 0; i < len(raw); i++ {
+		tok := raw[i]
+		if !strings.HasPrefix(tok, "-") || tok == "-" {
+			subIdx = i
+			break
+		}
+		out.MainFlags = append(out.MainFlags, tok)
+		if (tok == "--root" || tok == "-root") && i+1 < len(raw) {
+			i++
+			out.MainFlags = append(out.MainFlags, raw[i])
+		}
+	}
+
+	if subIdx >= 0 {
+		out.Subcommand = raw[subIdx]
+		out.SubcommandFlags = raw[subIdx+1:]
+	}
+	return out
+}
+
 func main() {
 	if err := dispatch(os.Args); err != nil {
+		var exitErr run.ExitError
+		if errors.As(err, &exitErr) {
+			os.Exit(exitErr.Code)
+		}
 		fmt.Fprintf(os.Stderr, "cellar: %v\n", err)
 		os.Exit(1)
 	}
 }
 
 func dispatch(argv []string) error {
-	winRoot := os.Getenv("WIN_ROOT")
+	cli := parseCLI(argv)
+
+	mainFS := flag.NewFlagSet("cellar", flag.ExitOnError)
+	rootFlag := mainFS.String("root", "", "Cellar root directory (overrides WIN_ROOT)")
+	helpFlag := mainFS.Bool("help", false, "show usage")
+	mainFS.BoolVar(helpFlag, "h", false, "show usage")
+	_ = mainFS.Parse(cli.MainFlags)
+
+	if *helpFlag || cli.Subcommand == "" || cli.Subcommand == "help" {
+		printUsage()
+		return nil
+	}
+
+	winRoot := *rootFlag
+	if winRoot == "" {
+		winRoot = os.Getenv("WIN_ROOT")
+	}
 	if winRoot == "" {
 		winRoot = "/Windows"
 	}
 	cfh := internal.NewCellarFH(winRoot)
 
-	// Allow direct multicall invocation via symlink (e.g. ln -s cellar compose)
-	invoked := filepath.Base(argv[0])
-	switch invoked {
-	case "new", "compose", "run", "status", "verify", "sync", "import", "migrate", "migrate-appdata", "registry":
-		return runSubcommand(cfh, invoked, argv[1:])
-	}
-
-	if len(argv) < 2 {
-		printUsage()
-		return nil
-	}
-
-	switch argv[1] {
-	case "-h", "--help", "help":
-		printUsage()
-		return nil
-	default:
-		return runSubcommand(cfh, argv[1], argv[2:])
-	}
+	return runSubcommand(cfh, cli)
 }
 
-func runSubcommand(cfh internal.CellarFH, cmd string, args []string) error {
-	switch cmd {
+func runSubcommand(cfh internal.CellarFH, cli ParsedCLI) error {
+	switch cli.Subcommand {
 	case "new":
-		return cmdNew(cfh, args)
+		return cmdNew(cfh, cli.SubcommandFlags)
 	case "compose":
-		return cmdCompose(cfh, args)
+		return cmdCompose(cfh, cli.SubcommandFlags)
 	case "run":
-		return cmdRun(cfh, args)
+		return cmdRun(cfh, cli)
 	case "status":
-		return cmdStatus(cfh, args)
+		return cmdStatus(cfh, cli.SubcommandFlags)
 	case "verify":
-		return cmdVerify(cfh, args)
+		return cmdVerify(cfh, cli.SubcommandFlags)
 	case "sync":
-		return cmdSync(cfh, args)
+		return cmdSync(cfh, cli.SubcommandFlags)
 	case "import":
-		return cmdImport(cfh, args)
+		return cmdImport(cfh, cli.SubcommandFlags)
 	case "migrate":
-		return cmdMigrate(cfh, args)
+		return cmdMigrate(cfh, cli.SubcommandFlags)
 	case "migrate-appdata":
-		return cmdMigrateAppData(cfh, args)
+		return cmdMigrateAppData(cfh, cli.SubcommandFlags)
 	case "registry":
-		return cmdRegistry(args)
-	case "__mount-session": // Internal use only
-		return run.MountSession(args)
+		return cmdRegistry(cli.SubcommandFlags)
+	case "__mount-session":
+		return run.MountSession(cli.SubcommandFlags)
 	case "__wine-flush":
-		return run.FlushWine(args)
+		return run.FlushWine(cli.SubcommandFlags)
 	default:
 		printUsage()
-		return fmt.Errorf("unknown subcommand %q", cmd)
+		return fmt.Errorf("unknown subcommand %q", cli.Subcommand)
 	}
 }
 
 func printUsage() {
-	fmt.Fprint(os.Stderr, `usage: cellar <command> [options]
+	fmt.Fprint(os.Stderr, `usage: cellar [--root <path>] <command> [options] [-- passthrough-args...]
 
 commands:
   new               scaffold a new prefix manifest under /Windows/Prefixes/.manifests
@@ -124,9 +180,9 @@ func cmdNew(cfh internal.CellarFH, args []string) error {
 		return fmt.Errorf("usage: cellar new [--runner <rel>] [--force] <name>")
 	}
 
-	name, argErr := internal.NameFromArg(fs.Arg(0))
-	if argErr != nil {
-		return argErr
+	name, err := internal.NameFromArg(fs.Arg(0))
+	if err != nil {
+		return err
 	}
 	manifest := internal.NewManifest(cfh, name, *runner)
 
@@ -178,33 +234,27 @@ func cmdCompose(cfh internal.CellarFH, args []string) error {
 
 // --- run -------------------------------------------------------------------
 
-func cmdRun(cfh internal.CellarFH, args []string) error {
+func cmdRun(cfh internal.CellarFH, cli ParsedCLI) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	dryRun := fs.Bool("dry-run", false, "print bwrap command without executing")
 	fs.BoolVar(dryRun, "n", false, "print bwrap command without executing")
 	noOverlay := fs.Bool("no-overlay", false, "run directly against prefix without overlayfs")
-	_ = fs.Parse(args)
+	_ = fs.Parse(cli.SubcommandFlags)
 
-	if len(fs.Args()) < 1 {
+	positional := fs.Args()
+	if len(positional) < 1 {
 		return fmt.Errorf("usage: cellar run [-n|--dry-run] [--no-overlay] <prefix> [app] [-- app-args...]")
 	}
 
-	// Options come first: the flag package stops at the first positional, so
-	// `cellar run <prefix> <app> -n` passes -n to the application rather than
-	// dry-running. An explicit "--" separates the prefix and app from arguments
-	// meant for the app; it is a separator here, not something the app receives.
-	positional := fs.Args()
-	var explicit []string
-	if i := slices.Index(positional, "--"); i >= 0 {
-		positional, explicit = positional[:i], positional[i+1:]
-	}
-
 	appName := ""
-	extra := explicit
+	extra := append([]string(nil), cli.PassthroughFlags...)
 	if len(positional) >= 2 {
 		appName = positional[1]
-		extra = append(append([]string(nil), positional[2:]...), explicit...)
+		if len(positional) > 2 {
+			extra = append(append([]string(nil), positional[2:]...), extra...)
+		}
 	}
+
 	return run.Run(cfh, run.Options{
 		Name:      positional[0],
 		App:       appName,
