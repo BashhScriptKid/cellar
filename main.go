@@ -84,8 +84,7 @@ func parseCLI(argv []string) ParsedCLI {
 
 func main() {
 	if err := dispatch(os.Args); err != nil {
-		var exitErr run.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[run.ExitError](err); ok {
 			os.Exit(exitErr.Code)
 		}
 		fmt.Fprintf(os.Stderr, "cellar: %v\n", err)
@@ -270,12 +269,14 @@ func cmdStatus(cfh internal.CellarFH, args []string) error {
 	fs := flag.NewFlagSet("status", flag.ExitOnError)
 	noSizes := fs.Bool("no-sizes", false, "skip calculating directory sizes")
 	appsView := fs.Bool("apps", false, "show installed applications view")
+	porcelain := fs.Bool("porcelain", false, "tab-separated records for scripts: name arch mode apps appdata size_bytes state runner")
 	_ = fs.Parse(args)
 
 	return status.Run(cfh, status.Options{
-		Names:    fs.Args(),
-		NoSizes:  *noSizes,
-		AppsView: *appsView,
+		Names:     fs.Args(),
+		NoSizes:   *noSizes,
+		AppsView:  *appsView,
+		Porcelain: *porcelain,
 	})
 }
 

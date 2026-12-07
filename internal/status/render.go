@@ -3,6 +3,7 @@ package status
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -38,6 +39,57 @@ func renderPrefixes(prefixes []PrefixReport, pools []PoolUsage, includeSizes boo
 	fmt.Fprintln(os.Stderr, "status: sizes are apparent; shared hardlinks are counted once per tree")
 }
 
+// Porcelain output is one record per line, tab-separated, no header, no column
+// padding, no human units and nothing on stdout but records:
+//
+//	status --porcelain         name arch mode apps appdata size_bytes state runner
+//	status --porcelain --apps  app prefix kind
+//
+// Sizes are bytes so a consumer never parses "907.9M"; the human table keeps
+// the formatted form. The field order is part of the interface — changing it
+// means changing the documented order in the README in the same commit.
+func renderPorcelainPrefixes(prefixes []PrefixReport) {
+	for _, p := range prefixes {
+		fmt.Println(strings.Join([]string{
+			porcelainField(p.Name),
+			porcelainField(p.Arch),
+			porcelainField(p.Mode),
+			strconv.Itoa(p.AppCount),
+			strconv.Itoa(p.AppDataCount),
+			strconv.FormatInt(p.SizeBytes, 10),
+			porcelainField(p.State),
+			porcelainField(p.Runner),
+		}, "\t"))
+	}
+}
+
+func renderPorcelainApps(apps []AppOwnership) {
+	for _, a := range apps {
+		for _, src := range a.Sources {
+			fmt.Println(strings.Join([]string{
+				porcelainField(a.App),
+				porcelainField(src.Prefix),
+				porcelainField(src.Kind),
+			}, "\t"))
+		}
+	}
+}
+
+// porcelainField escapes the characters that would otherwise break the "one
+// record per line, tab separated" contract. App names and Wine paths are
+// free-form, so this is not hypothetical.
+func porcelainField(s string) string {
+	if !strings.ContainsAny(s, "\\\t\n\r") {
+		return s
+	}
+	return strings.NewReplacer(
+		`\`, `\\`,
+		"\t", `\t`,
+		"\n", `\n`,
+		"\r", `\r`,
+	).Replace(s)
+}
+
 // renderApps writes the inverted app -> prefix ownership map.
 func renderApps(apps []AppOwnership) {
 	if len(apps) == 0 {
@@ -46,8 +98,17 @@ func renderApps(apps []AppOwnership) {
 	}
 	fmt.Printf(appRowFormat, "APP", "PROVIDED BY (source)")
 	for _, a := range apps {
-		fmt.Printf(appRowFormat, a.App, strings.Join(a.Sources, " "))
+		fmt.Printf(appRowFormat, a.App, strings.Join(describeSources(a.Sources), " "))
 	}
+}
+
+// describeSources renders ownership as "prefix(kind)" for the human view.
+func describeSources(sources []Ownership) []string {
+	out := make([]string, len(sources))
+	for i, src := range sources {
+		out[i] = src.Prefix + "(" + src.Kind + ")"
+	}
+	return out
 }
 
 // renderWarning reports a host-side problem that would break `run`.

@@ -111,6 +111,30 @@ Options always come before positional arguments — `cellar run -n paint` dry-ru
 cellar run paint Paint.NET -- -noSplash
 ```
 
+### Machine-readable output
+
+`--porcelain` prints records instead of a table: one line per item, tab-separated, no header, no column padding, sizes in raw bytes, and nothing on stdout that is not a record.
+
+```sh
+cellar status --porcelain         # name arch mode apps appdata size_bytes state runner
+cellar status --porcelain --apps  # app prefix kind
+```
+
+```
+default	win64	wine	0	2	952015421	ok	11.18-staging-wow64
+Paint.NET	osu	apps
+Paint.NET	osu	appdata
+```
+
+That makes the usual shell one-liners work without parsing prose:
+
+```sh
+cellar status --porcelain | awk -F'\t' '$7 != "ok"'
+cellar status --porcelain | sort -t$'\t' -k6 -n | tail -3     # biggest three prefixes
+```
+
+Tabs, newlines and backslashes inside a field are escaped as `\t`, `\n`, `\\`, because app names are free-form and a stray tab would invent a field. Field order is part of the interface: it changes only together with this section. `--porcelain` always reports sizes, so `--no-sizes` is rejected rather than silently ignored.
+
 ## Safety rules that are not negotiable
 
 - **The runtime is never deduplicated.** `*/lib/wine`, `*/lib32/wine`, `*/lib64/wine` are excluded from `sync`, because a hardlinked builtin lets a later `wineboot` write its own PE modules straight into the runner. That failure mode once cost a whole afternoon; the test suite now pins it.

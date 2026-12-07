@@ -3,6 +3,7 @@ package status
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -206,5 +207,121 @@ func TestStatusNameFilter(t *testing.T) {
 	}
 	if _, ok := rowFor(out, "skip"); ok {
 		t.Errorf("unrequested prefix still listed:\n%s", out)
+	}
+}
+
+func TestPorcelainPrefixes(t *testing.T) {
+	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	testutil.MakePrefix(t, filepath.Join(cfh.Prefixes, "demo"))
+	m := internal.NewManifest(cfh, "demo", "System/Wine/11.18")
+	m.Apps = []internal.ManifestApp{{Name: "Editor", Path: "Applications/Editor", Exe: "editor.exe"}}
+	m.AppData = []internal.ManifestAppData{
+		{App: "Editor", Local: "Internal/Editor"},
+		{App: "Editor", Roaming: "Internal/EditorRoaming"},
+	}
+	if err := m.Save(filepath.Join(cfh.Manifests, "demo.toml")); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut string
+	errOut = testutil.CaptureStderr(t, func() {
+		out = testutil.CaptureStdout(t, func() {
+			if err := Run(cfh, Options{Porcelain: true}); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+		})
+	})
+
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("want exactly one record (no header), got %d:\n%s", len(lines), out)
+	}
+	fields := strings.Split(lines[0], "\t")
+	if len(fields) != 8 {
+		t.Fatalf("want 8 tab-separated fields, got %d: %q", len(fields), fields)
+	}
+	if fields[0] != "demo" || fields[1] != "win64" || fields[2] != "wine" {
+		t.Errorf("identity fields wrong: %q", fields[:3])
+	}
+	if fields[3] != "1" || fields[4] != "2" {
+		t.Errorf("app/appdata counts wrong: apps=%q appdata=%q", fields[3], fields[4])
+	}
+	if _, err := strconv.ParseInt(fields[5], 10, 64); err != nil {
+		t.Errorf("size_bytes %q is not a plain integer (human units leaked): %v", fields[5], err)
+	}
+	if fields[6] != "ok" || fields[7] != "11.18" {
+		t.Errorf("state/runner wrong: state=%q runner=%q", fields[6], fields[7])
+	}
+	if errOut != "" {
+		t.Errorf("porcelain must not write commentary to stderr, got %q", errOut)
+	}
+}
+
+func TestPorcelainApps(t *testing.T) {
+	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	for _, name := range []string{"alpha", "beta"} {
+		m := internal.NewManifest(cfh, name, "System/Wine/11.18")
+		m.Apps = []internal.ManifestApp{{Name: "Shared", Path: "Applications/Shared", Exe: "shared.exe"}}
+		m.AppData = []internal.ManifestAppData{{App: "Shared", Local: "Internal/Shared"}}
+		if err := m.Save(filepath.Join(cfh.Manifests, name+".toml")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out := testutil.CaptureStdout(t, func() {
+		if err := Run(cfh, Options{Porcelain: true, AppsView: true}); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	})
+
+	want := []string{
+		"Shared\talpha\tapps",
+		"Shared\talpha\tappdata",
+		"Shared\tbeta\tapps",
+		"Shared\tbeta\tappdata",
+	}
+	got := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(got) != len(want) {
+		t.Fatalf("want %d records, got %d:\n%s", len(want), len(got), out)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("record %d: got %q want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestPorcelainEscapesFreeFormFields(t *testing.T) {
+	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	// a tab in an app name would otherwise invent a field and break the record
+	m := internal.NewManifest(cfh, "demo", "System/Wine/11.18")
+	m.Apps = []internal.ManifestApp{{Name: "Weird\tName", Path: "Applications/Weird", Exe: "weird.exe"}}
+	if err := m.Save(filepath.Join(cfh.Manifests, "demo.toml")); err != nil {
+		t.Fatal(err)
+	}
+
+	out := testutil.CaptureStdout(t, func() {
+		if err := Run(cfh, Options{Porcelain: true, AppsView: true}); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	})
+
+	fields := strings.Split(strings.TrimRight(out, "\n"), "\t")
+	if len(fields) != 3 {
+		t.Fatalf("a tab in a name became a field separator: %q", fields)
+	}
+	if fields[0] != `Weird\tName` {
+		t.Errorf("want the tab escaped as \\t, got %q", fields[0])
+	}
+}
+
+func TestPorcelainRejectsNoSizes(t *testing.T) {
+	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	err := Run(cfh, Options{Porcelain: true, NoSizes: true})
+	if err == nil {
+		t.Fatal("--porcelain --no-sizes must be rejected, not silently resolved")
+	}
+	if !strings.Contains(err.Error(), "no-sizes") {
+		t.Errorf("error should name the conflicting flag, got %v", err)
 	}
 }

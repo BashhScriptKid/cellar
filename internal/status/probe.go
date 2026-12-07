@@ -16,6 +16,7 @@ type PrefixReport struct {
 	AppCount     int
 	AppDataCount int
 	Size         string
+	SizeBytes    int64
 	State        string
 	Runner       string
 }
@@ -25,9 +26,15 @@ type PoolUsage struct {
 	Size    string
 }
 
+type Ownership struct {
+	Kind   string // "apps" or "appdata"
+	Prefix string
+}
+
+// AppOwnership records which prefixes declare an application, and how.
 type AppOwnership struct {
 	App     string
-	Sources []string
+	Sources []Ownership
 }
 
 func checkUserDir(cfh internal.CellarFH) string {
@@ -100,8 +107,11 @@ func probePrefixes(cfh internal.CellarFH, names []string, includeSizes bool) []P
 		}
 
 		size := "-"
+		sizeBytes := int64(0)
 		if includeSizes && isDir {
-			size = internal.FormatHumanSize(internal.DirApparentSize(prefix))
+			// one walk: apparent size is the expensive part of status
+			sizeBytes = internal.DirApparentSize(prefix)
+			size = internal.FormatHumanSize(sizeBytes)
 		}
 
 		reports = append(reports, PrefixReport{
@@ -111,6 +121,7 @@ func probePrefixes(cfh internal.CellarFH, names []string, includeSizes bool) []P
 			AppCount:     len(m.Apps),
 			AppDataCount: len(m.AppData),
 			Size:         size,
+			SizeBytes:    sizeBytes,
 			State:        state,
 			Runner:       runnerName,
 		})
@@ -146,7 +157,7 @@ func probePools(cfh internal.CellarFH) []PoolUsage {
 }
 
 func probeApps(cfh internal.CellarFH, names []string) []AppOwnership {
-	owners := map[string][]string{}
+	owners := map[string][]Ownership{}
 	for _, name := range names {
 		manifestPath, err := internal.ResolveManifestPath(cfh, name)
 		if err != nil {
@@ -158,12 +169,12 @@ func probeApps(cfh internal.CellarFH, names []string) []AppOwnership {
 		}
 		for _, a := range m.Apps {
 			if a.Name != "" {
-				owners[a.Name] = append(owners[a.Name], name+"(apps)")
+				owners[a.Name] = append(owners[a.Name], Ownership{Kind: "apps", Prefix: name})
 			}
 		}
 		for _, ad := range m.AppData {
 			if ad.App != "" {
-				owners[ad.App] = append(owners[ad.App], name+"(appdata)")
+				owners[ad.App] = append(owners[ad.App], Ownership{Kind: "appdata", Prefix: name})
 			}
 		}
 	}

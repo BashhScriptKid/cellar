@@ -1,16 +1,26 @@
 package status
 
-import "Cellar/internal"
+import (
+	"fmt"
+
+	"Cellar/internal"
+)
 
 type Options struct {
-	Names    []string
-	NoSizes  bool
-	AppsView bool
+	Names     []string
+	NoSizes   bool
+	AppsView  bool
+	Porcelain bool
 }
 
 // Run inspects the Cellar pool and prints either a per-prefix summary table
-// (with pool disk usage) or an inverted app-to-prefix ownership map.
+// (with pool disk usage), an inverted app-to-prefix ownership map, or the
+// porcelain form of either.
 func Run(cfh internal.CellarFH, opts Options) error {
+	if opts.Porcelain && opts.NoSizes {
+		return fmt.Errorf("--porcelain always reports sizes; drop --no-sizes")
+	}
+
 	names, err := resolveNames(cfh, opts.Names)
 	if err != nil {
 		return err
@@ -18,7 +28,11 @@ func Run(cfh internal.CellarFH, opts Options) error {
 
 	if opts.AppsView {
 		apps := probeApps(cfh, names)
-		renderApps(apps)
+		if opts.Porcelain {
+			renderPorcelainApps(apps)
+		} else {
+			renderApps(apps)
+		}
 		return nil
 	}
 
@@ -27,6 +41,11 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	}
 
 	prefixes := probePrefixes(cfh, names, !opts.NoSizes)
+	if opts.Porcelain {
+		renderPorcelainPrefixes(prefixes)
+		return nil
+	}
+
 	var pools []PoolUsage
 	if !opts.NoSizes {
 		pools = probePools(cfh)
