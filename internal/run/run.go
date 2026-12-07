@@ -94,7 +94,7 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	if ramSize == "" {
 		ramSize = "256M"
 	}
-	if !internal.ValidMountSize(ramSize) {
+	if !validMountSize(ramSize) {
 		return fmt.Errorf("CELLAR_SESSION_RAM=%q is not a size like 256M or 1G", ramSize)
 	}
 

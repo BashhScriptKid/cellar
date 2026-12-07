@@ -65,7 +65,7 @@ func Run(cfh internal.CellarFH, opts Options) error {
 		}
 	}
 
-	winetricks := internal.FindWinetricks(cfh)
+	winetricks := findWinetricks(cfh)
 	fmt.Fprintf(os.Stderr, "compose: prefix=%s runner=%s arch=%s\n", prefix, runnerDir, m.Arch)
 
 	// 1. Create or rebuild prefix
@@ -91,10 +91,10 @@ func Run(cfh internal.CellarFH, opts Options) error {
 			if err := os.MkdirAll(prefix, 0o755); err != nil {
 				return err
 			}
-			if err := internal.RunWineEnv(prefix, m.Arch, wineBoot, "--init"); err != nil {
+			if err := runWineEnv(prefix, m.Arch, wineBoot, "--init"); err != nil {
 				return fmt.Errorf("wineboot --init failed: %w", err)
 			}
-			_ = internal.RunWineEnv(prefix, "", wineServer, "-w")
+			_ = runWineEnv(prefix, "", wineServer, "-w")
 		}
 		created = true
 	} else {
@@ -112,10 +112,10 @@ func Run(cfh internal.CellarFH, opts Options) error {
 		fmt.Fprintf(os.Stderr, "+ WINEPREFIX=%s WINEARCH=%s %s reg delete HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\RunServices /v winemenubuilder /f\n", prefix, m.Arch, wineBin)
 		fmt.Fprintf(os.Stderr, "+ WINEPREFIX=%s %s -w\n", prefix, wineServer)
 	} else {
-		_ = internal.RunWineEnv(prefix, m.Arch, wineBin, "reg", "delete",
+		_ = runWineEnv(prefix, m.Arch, wineBin, "reg", "delete",
 			`HKLM\Software\Microsoft\Windows\CurrentVersion\RunServices`,
 			"/v", "winemenubuilder", "/f")
-		_ = internal.RunWineEnv(prefix, "", wineServer, "-w")
+		_ = runWineEnv(prefix, "", wineServer, "-w")
 	}
 
 	// 3. Drive mappings (dosdevices)
@@ -135,7 +135,7 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	}
 
 	// 6. Persistent AppData
-	wineUser := internal.ResolveComposeUser(m.WineUser)
+	wineUser := resolveComposeUser(m.WineUser)
 	userDir := filepath.Join(prefix, "drive_c/users", wineUser)
 	if err := linkAppDataEntries(cfh, prefix, userDir, m, opts.DryRun); err != nil {
 		return err
@@ -143,7 +143,7 @@ func Run(cfh internal.CellarFH, opts Options) error {
 
 	// 7. Registry fragment seeding, session baseline, and Temp redirect
 	if !opts.DryRun {
-		_ = internal.RunWineEnv(prefix, "", wineServer, "-w")
+		_ = runWineEnv(prefix, "", wineServer, "-w")
 	}
 	if err := seedRegistries(cfh, prefix, m, opts.DryRun); err != nil {
 		return err
@@ -172,7 +172,7 @@ func setupDrives(cfh internal.CellarFH, prefix string, m internal.Manifest, dryR
 	if appDrive == "" {
 		appDrive = "d"
 	}
-	if err := internal.LinkTarget(cfh.Applications, filepath.Join(dosdev, strings.ToLower(appDrive)+":"), dryRun); err != nil {
+	if err := linkTarget(cfh.Applications, filepath.Join(dosdev, strings.ToLower(appDrive)+":"), dryRun); err != nil {
 		return err
 	}
 
@@ -180,7 +180,7 @@ func setupDrives(cfh internal.CellarFH, prefix string, m internal.Manifest, dryR
 	if unixDrive == "" {
 		unixDrive = "x"
 	}
-	return internal.LinkTarget(filepath.Join(cfh.Root, "Unix"), filepath.Join(dosdev, strings.ToLower(unixDrive)+":"), dryRun)
+	return linkTarget(filepath.Join(cfh.Root, "Unix"), filepath.Join(dosdev, strings.ToLower(unixDrive)+":"), dryRun)
 }
 
 func linkApplications(cfh internal.CellarFH, prefix string, m internal.Manifest, dryRun bool) ([]string, error) {
@@ -200,7 +200,7 @@ func linkApplications(cfh internal.CellarFH, prefix string, m internal.Manifest,
 			if err := internal.EnsureDir(pfDir, dryRun); err != nil {
 				return nil, err
 			}
-			if err := internal.LinkTarget(src, filepath.Join(pfDir, app.Name), dryRun); err != nil {
+			if err := linkTarget(src, filepath.Join(pfDir, app.Name), dryRun); err != nil {
 				return nil, err
 			}
 		}
@@ -214,17 +214,17 @@ func linkAppDataEntries(cfh internal.CellarFH, prefix, userDir string, m interna
 			continue
 		}
 		if entry.Local != "" {
-			if err := internal.LinkAppData(cfh, entry.Local, filepath.Join(userDir, "AppData/Local", entry.App), dryRun); err != nil {
+			if err := linkAppData(cfh, entry.Local, filepath.Join(userDir, "AppData/Local", entry.App), dryRun); err != nil {
 				return err
 			}
 		}
 		if entry.Roaming != "" {
-			if err := internal.LinkAppData(cfh, entry.Roaming, filepath.Join(userDir, "AppData/Roaming", entry.App), dryRun); err != nil {
+			if err := linkAppData(cfh, entry.Roaming, filepath.Join(userDir, "AppData/Roaming", entry.App), dryRun); err != nil {
 				return err
 			}
 		}
 		if entry.ProgramData != "" {
-			if err := internal.LinkAppData(cfh, entry.ProgramData, filepath.Join(prefix, "drive_c/ProgramData", entry.App), dryRun); err != nil {
+			if err := linkAppData(cfh, entry.ProgramData, filepath.Join(prefix, "drive_c/ProgramData", entry.App), dryRun); err != nil {
 				return err
 			}
 		}
@@ -348,7 +348,7 @@ func setupBaselineAndTemp(cfh internal.CellarFH, prefix, userDir, prefixName str
 				}
 			}
 		}
-		if err := internal.LinkTarget(tgt, link, dryRun); err != nil {
+		if err := linkTarget(tgt, link, dryRun); err != nil {
 			return err
 		}
 	}

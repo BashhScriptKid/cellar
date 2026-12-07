@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"Cellar/internal"
-
 	"Cellar/internal/testutil"
 )
 
@@ -158,13 +156,13 @@ func TestMountSessionRejectsShortArgumentList(t *testing.T) {
 func TestValidMountSize(t *testing.T) {
 	good := []string{"256M", "1G", "512k", "64m", "4096"}
 	for _, s := range good {
-		if !internal.ValidMountSize(s) {
+		if !validMountSize(s) {
 			t.Errorf("%q should be accepted", s)
 		}
 	}
 	bad := []string{"", "M", "256M,suid", "1 G", "-1G", "abc", "256MB", "1T"}
 	for _, s := range bad {
-		if internal.ValidMountSize(s) {
+		if validMountSize(s) {
 			t.Errorf("%q should be rejected", s)
 		}
 	}

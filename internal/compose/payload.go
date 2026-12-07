@@ -66,7 +66,7 @@ func injectDLLs(srcDir, dstDir string, dryRun bool) error {
 	}
 	for _, e := range entries {
 		if !e.IsDir() && strings.EqualFold(filepath.Ext(e.Name()), ".dll") {
-			if err := internal.LinkTarget(filepath.Join(srcDir, e.Name()), filepath.Join(dstDir, e.Name()), dryRun); err != nil {
+			if err := linkTarget(filepath.Join(srcDir, e.Name()), filepath.Join(dstDir, e.Name()), dryRun); err != nil {
 				return err
 			}
 		}
@@ -89,7 +89,7 @@ func injectFonts(srcDir, dstDir string, dryRun bool) error {
 		}
 		ext := strings.ToLower(filepath.Ext(e.Name()))
 		if ext == ".ttf" || ext == ".otf" {
-			if err := internal.LinkTarget(filepath.Join(srcDir, e.Name()), filepath.Join(dstDir, e.Name()), dryRun); err != nil {
+			if err := linkTarget(filepath.Join(srcDir, e.Name()), filepath.Join(dstDir, e.Name()), dryRun); err != nil {
 				return err
 			}
 		}
@@ -137,7 +137,7 @@ func installMSI(srcDir, prefix, arch, wineBin string, dryRun bool) error {
 		fmt.Fprintf(os.Stderr, "compose: installing %s\n", filepath.Base(msi))
 		if dryRun {
 			fmt.Fprintf(os.Stderr, "+ WINEPREFIX=%s %s msiexec /i %s /qn\n", prefix, wineBin, msi)
-		} else if err := internal.RunWineEnv(prefix, "", wineBin, "msiexec", "/i", msi, "/qn"); err != nil {
+		} else if err := runWineEnv(prefix, "", wineBin, "msiexec", "/i", msi, "/qn"); err != nil {
 			return fmt.Errorf("msiexec %s failed: %w", filepath.Base(msi), err)
 		}
 	}

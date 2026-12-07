@@ -34,13 +34,13 @@ func TestEnsureDirAndLinkTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	link := filepath.Join(base, "link")
-	if err := internal.LinkTarget(target, link, true); err != nil {
+	if err := linkTarget(target, link, true); err != nil {
 		t.Fatalf("linkTarget dry run: %v", err)
 	}
 	if _, err := os.Lstat(link); !os.IsNotExist(err) {
 		t.Fatal("dry run created a symlink")
 	}
-	if err := internal.LinkTarget(target, link, false); err != nil {
+	if err := linkTarget(target, link, false); err != nil {
 		t.Fatalf("linkTarget: %v", err)
 	}
 	if got, _ := os.Readlink(link); got != target {
@@ -105,7 +105,7 @@ func TestLinkAppDataCreatesBothSides(t *testing.T) {
 	cfh := internal.NewCellarFH(testutil.NewPool(t))
 	linkPath := filepath.Join(cfh.Prefixes, "p", "drive_c/users/tester/AppData/Local/Editor")
 
-	if err := internal.LinkAppData(cfh, "Internal/Editor", linkPath, false); err != nil {
+	if err := linkAppData(cfh, "Internal/Editor", linkPath, false); err != nil {
 		t.Fatalf("linkAppData: %v", err)
 	}
 
@@ -119,12 +119,12 @@ func TestLinkAppDataCreatesBothSides(t *testing.T) {
 }
 
 func TestResolveComposeUser(t *testing.T) {
-	if got := internal.ResolveComposeUser("tester"); got != "tester" {
+	if got := resolveComposeUser("tester"); got != "tester" {
 		t.Errorf("manifest user not used: %q", got)
 	}
 
 	// falls back to the current user rather than an empty string
-	if got := internal.ResolveComposeUser(""); got == "" {
+	if got := resolveComposeUser(""); got == "" {
 		t.Error("empty user produced an empty account name")
 	}
 }
@@ -134,7 +134,7 @@ func TestFindWinetricksPrecedence(t *testing.T) {
 
 	t.Run("env wins", func(t *testing.T) {
 		t.Setenv("WINETRICKS", "/custom/winetricks")
-		if got := internal.FindWinetricks(cfh); got != "/custom/winetricks" {
+		if got := findWinetricks(cfh); got != "/custom/winetricks" {
 			t.Errorf("got %q, want the WINETRICKS value", got)
 		}
 	})
@@ -148,7 +148,7 @@ func TestFindWinetricksPrecedence(t *testing.T) {
 		if err := os.WriteFile(bundled, []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if got := internal.FindWinetricks(cfh); got != bundled {
+		if got := findWinetricks(cfh); got != bundled {
 			t.Errorf("got %q, want the bundled winetricks", got)
 		}
 	})
