@@ -158,13 +158,9 @@ func DetectApps(cfh CellarFH, dir string) []ManifestApp {
 		})
 	}
 
-	if data, err := os.ReadFile(filepath.Join(dir, ".compose.lock")); err == nil {
-		for _, line := range strings.Split(string(data), "\n") {
-			if list, ok := strings.CutPrefix(line, "apps="); ok {
-				for _, name := range strings.Fields(list) {
-					add(name, "Applications/"+name)
-				}
-			}
+	if stamp, err := ReadComposeStamp(dir); err == nil {
+		for _, name := range stamp.Apps {
+			add(name, "Applications/"+name)
 		}
 	}
 

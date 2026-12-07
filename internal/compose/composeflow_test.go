@@ -9,6 +9,7 @@ import (
 	"Cellar/internal"
 
 	"Cellar/internal/testutil"
+	"time"
 )
 
 // captureStderr runs fn with os.Stderr redirected and returns what it wrote.
@@ -123,6 +124,11 @@ func TestComposeRebuildDryRunPlansRemoval(t *testing.T) {
 	testutil.WriteFile(t, filepath.Join(cfh.Applications, "Demo", "demo.exe"), "MZ")
 	testutil.Hive(t, filepath.Join(cfh.RegistryDir("Demo"), "User.reg"),
 		`Software\Demo`, map[string]string{"v": `"1"`})
+	if err := internal.SaveCoreMeta(cfh, "demo", internal.CoreMeta{
+		Fresh: true, Runner: "System/Wine/11.18", Arch: "win64", Created: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	before := testutil.PoolSnapshot(t, cfh.Root)
 	var err error

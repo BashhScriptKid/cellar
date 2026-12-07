@@ -12,6 +12,7 @@ import (
 
 type DriftReport struct {
 	HasBaseline     bool
+	CoreTrusted     bool
 	HasFragments    bool
 	UntrackedKeys   int
 	UntrackedValues int
@@ -28,7 +29,8 @@ type DriftReport struct {
 // Do you have emotional attachment to your Wine Prefix?
 // Don't. It'll give you headaches.
 func (d DriftReport) IsPet() bool {
-	return !d.HasBaseline || !d.HasFragments || d.UntrackedKeys > 0 || d.UntrackedValues > 0 ||
+	return !d.HasBaseline || !d.CoreTrusted || !d.HasFragments ||
+		d.UntrackedKeys > 0 || d.UntrackedValues > 0 ||
 		len(d.UnlinkedAppData) > 0
 }
 
@@ -36,6 +38,8 @@ func (d DriftReport) Reasons() []string {
 	var reasons []string
 	if !d.HasBaseline {
 		reasons = append(reasons, "no core hives for this prefix (compose has not run here; if this pool predates Support/Prefixes/Core, run cellar migrate-core)")
+	} else if !d.CoreTrusted {
+		reasons = append(reasons, "core has no provenance, so it is not known to be what a rebuild would produce (run cellar capture, or compose --rebuild)")
 	}
 	if !d.HasFragments {
 		// compose --rebuild re-runs wineboot and seeds fragments; it does not
@@ -59,7 +63,7 @@ func InspectDrift(cfh CellarFH, m Manifest, prefixDir string) DriftReport {
 	var report DriftReport
 	prefixName := filepath.Base(prefixDir)
 
-	if !FileExists(filepath.Join(prefixDir, ".compose.lock")) {
+	if !FileExists(ComposeStampPath(prefixDir)) && !FileExists(LegacyComposeStampPath(prefixDir)) {
 		report.HasFragments = fragmentsExist(cfh, m)
 		report.UnlinkedAppData = scanUnlinkedAppData(prefixDir)
 		return report
@@ -99,6 +103,7 @@ func InspectDrift(cfh CellarFH, m Manifest, prefixDir string) DriftReport {
 		return report
 	}
 	report.HasBaseline = true
+	report.CoreTrusted = CoreTrusted(cfh, prefixName)
 	report.HasFragments = len(sysFrags)+len(usrFrags) > 0
 
 	sysKeys, sysVals := countHiveDrift(sysBase, filepath.Join(prefixDir, "system.reg"), sysFrags, "HKLM")

@@ -192,10 +192,20 @@ Every entry states what breaks without it:
 | Path | If deleted |
 | --- | --- |
 | `Prefixes/Registries/<prefix>/{System,User}.reg` | `compose` seeds nothing back, `--rebuild` loses the captured state, `verify` calls the prefix undescribed |
+| `Prefixes/Core/<prefix>/core.toml` | the core's provenance; without it the core is not trusted as a reference and `--rebuild` stays refused |
 | `Prefixes/Core/<prefix>/{system,user}.reg` | every later fold fails — `absorb` needs the core to compute a delta — and `InspectDrift` cannot measure anything. Only a fresh compose rewrites it: refreshing a populated prefix must not, or the core absorbs the drift it exists to detect. Cores left in `Support/Cache/Base/` are moved out by `cellar migrate-core` (or any compose); reads never fall back, so a stale copy cannot shadow a real core |
 | `Prefixes/Profile/<prefix>/` | the user's `Documents` / `Saved Games` for that prefix; the symlinks inside the prefix dangle and `verify` fails |
 | `Cache/Temp/<prefix>/` | nothing; compose recreates it |
 | `Cache/` as a whole | nothing, once baselines move out. That is an invariant to test, not to assume. |
+
+**A core is only a reference if it says where it came from.** `core.toml` records
+`fresh`, the runner and arch, the wineboot version, and when it was taken. A core
+whose provenance is missing was not necessarily produced by a fresh `wineboot` —
+it may be a snapshot of a prefix that had already drifted, in which case
+comparing against it would hide exactly the drift it should reveal. Such a core is
+reported as untrusted rather than assumed fresh; `primary` in the reference pool is
+the worked example, its core having been taken by a `--refresh` before the
+fresh-only rule existed.
 
 Two names, deliberately different, because they name different things: the
 **core** is the prefix's registry as a fresh `compose` left it — the state

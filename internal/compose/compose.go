@@ -1,9 +1,11 @@
 package compose
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +13,8 @@ import (
 
 	"Cellar/internal"
 	"Cellar/internal/registry"
+
+	"github.com/BurntSushi/toml"
 )
 
 type Options struct {
@@ -173,7 +177,7 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	if err := seedRegistries(cfh, prefix, m, opts.DryRun); err != nil {
 		return err
 	}
-	if err := setupCoreAndTemp(cfh, prefix, userDir, m.Prefix, created, opts.DryRun); err != nil {
+	if err := setupCoreAndTemp(cfh, prefix, userDir, m, wineBin, created, opts.DryRun); err != nil {
 		return err
 	}
 
@@ -367,7 +371,8 @@ func mergeFragmentInProcess(fragPath, targetPath, rootSpec string) error {
 // state *before* any use: refreshing a populated prefix and calling the result
 // "what compose produced" is how a drifted prefix came to look clean, and why
 // the fold and the drift check had nothing honest to compare against.
-func setupCoreAndTemp(cfh internal.CellarFH, prefix, userDir, prefixName string, created, dryRun bool) error {
+func setupCoreAndTemp(cfh internal.CellarFH, prefix, userDir string, m internal.Manifest, wineBin string, created, dryRun bool) error {
+	prefixName := m.Prefix
 	coreDir := cfh.CoreDir(prefixName)
 	tempDir := filepath.Join(cfh.Support, "Cache/Temp", prefixName)
 	winTemp := filepath.Join(prefix, "drive_c/windows/temp")
@@ -381,6 +386,17 @@ func setupCoreAndTemp(cfh internal.CellarFH, prefix, userDir, prefixName string,
 			src := filepath.Join(prefix, hive+".reg")
 			dst := filepath.Join(coreDir, hive+".reg")
 			if err := internal.CopyFileOverwrite(src, dst, dryRun); err != nil {
+				return err
+			}
+		}
+		if !dryRun {
+			if err := internal.SaveCoreMeta(cfh, prefixName, internal.CoreMeta{
+				Fresh:    true,
+				Runner:   m.Runner,
+				Arch:     m.Arch,
+				Wineboot: wineVersion(wineBin),
+				Created:  time.Now(),
+			}); err != nil {
 				return err
 			}
 		}
@@ -423,14 +439,37 @@ func writeComposeStamp(prefix, manifestPath string, m internal.Manifest, appName
 		return err
 	}
 	sum := sha256.Sum256(data)
-	content := fmt.Sprintf("manifest=%s\n%x  %s\nrunner=%s\narch=%s\napps=%s\n%s\n",
-		manifestPath,
-		sum,
-		manifestPath,
-		m.Runner,
-		m.Arch,
-		strings.Join(appNames, " "),
-		time.Now().Format(time.RFC3339),
-	)
-	return os.WriteFile(filepath.Join(prefix, ".compose.lock"), []byte(content), 0o644)
+	stamp := internal.ComposeStamp{
+		Manifest:       manifestPath,
+		ManifestSHA256: fmt.Sprintf("%x", sum),
+		Runner:         m.Runner,
+		Arch:           m.Arch,
+		Apps:           appNames,
+		Composed:       time.Now(),
+	}
+
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(stamp); err != nil {
+		return err
+	}
+	if err := os.WriteFile(internal.ComposeStampPath(prefix), buf.Bytes(), 0o644); err != nil {
+		return err
+	}
+	// the legacy stamp is superseded: leaving it behind invites a reader to
+	// believe whichever one it happens to open first
+	if err := os.Remove(internal.LegacyComposeStampPath(prefix)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// wineVersion is recorded with the core so a core can be matched to the runtime
+// that produced it. Missing is not fatal: provenance without a version is still
+// better than none.
+func wineVersion(wineBin string) string {
+	out, err := exec.Command(wineBin, "--version").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }

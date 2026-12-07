@@ -309,3 +309,44 @@ func mustPool(t *testing.T) CellarFH {
 	}
 	return cfh
 }
+
+// A core with no provenance is not a reference: unknown origin is not fresh.
+func TestCoreTrustedRequiresProvenance(t *testing.T) {
+	cfh := mustPool(t)
+	if CoreTrusted(cfh, "p") {
+		t.Fatal("a prefix with no core at all reported a trusted core")
+	}
+
+	hive := cfh.CoreHive("p", "system")
+	testutil.WriteFile(t, hive, "WINE REGISTRY Version 2\n")
+	if CoreTrusted(cfh, "p") {
+		t.Fatal("a core without core.toml was trusted")
+	}
+
+	if err := SaveCoreMeta(cfh, "p", CoreMeta{Fresh: false, Arch: "win64"}); err != nil {
+		t.Fatal(err)
+	}
+	if CoreTrusted(cfh, "p") {
+		t.Fatal("a core marked not-fresh was trusted")
+	}
+
+	if err := SaveCoreMeta(cfh, "p", CoreMeta{Fresh: true, Runner: "System/Wine/x", Arch: "win64"}); err != nil {
+		t.Fatal(err)
+	}
+	if !CoreTrusted(cfh, "p") {
+		t.Fatal("a fresh core with provenance was not trusted")
+	}
+
+	// and it round-trips as data, with unknown keys rejected
+	meta, err := LoadCoreMeta(cfh, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !meta.Fresh || meta.Runner != "System/Wine/x" {
+		t.Errorf("core.toml round-trip = %+v", meta)
+	}
+	testutil.WriteFile(t, CoreMetaPath(cfh, "p"), "fresh = true\nnonsense = 1\n")
+	if _, err := LoadCoreMeta(cfh, "p"); err == nil {
+		t.Error("an unknown key in core.toml was accepted")
+	}
+}

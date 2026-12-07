@@ -9,6 +9,7 @@ import (
 	"Cellar/internal"
 
 	"Cellar/internal/testutil"
+	"time"
 )
 
 func TestEnsureDirAndLinkTarget(t *testing.T) {
@@ -188,14 +189,22 @@ func TestWriteComposeStampFeedsDetectApps(t *testing.T) {
 		t.Fatalf("writeComposeStamp: %v", err)
 	}
 
-	stamp, err := os.ReadFile(filepath.Join(prefix, ".compose.lock"))
+	// the stamp is TOML now, decoded rather than hunted for with Contains
+	stamp, err := internal.ReadComposeStamp(prefix)
 	if err != nil {
 		t.Fatalf("stamp not written: %v", err)
 	}
-	for _, want := range []string{"manifest=" + manifestPath, "runner=System/Wine/x", "arch=win64", "apps=Editor Loose"} {
-		if !strings.Contains(string(stamp), want) {
-			t.Errorf("stamp missing %q:\n%s", want, stamp)
-		}
+	if stamp.Manifest != manifestPath || stamp.Runner != "System/Wine/x" || stamp.Arch != "win64" {
+		t.Errorf("stamp = %+v", stamp)
+	}
+	if len(stamp.Apps) != 2 || stamp.Apps[0] != "Editor" {
+		t.Errorf("stamp apps = %v", stamp.Apps)
+	}
+	if stamp.ManifestSHA256 == "" || stamp.Composed.IsZero() {
+		t.Errorf("stamp is missing its digest or timestamp: %+v", stamp)
+	}
+	if internal.FileExists(internal.LegacyComposeStampPath(prefix)) {
+		t.Error("the legacy .compose.lock was left behind next to the new stamp")
 	}
 
 	// the stamp is how an imported prefix learns about apps it cannot see as links
@@ -240,6 +249,12 @@ func petPrefix(t *testing.T, fragments bool) (internal.CellarFH, string) {
 	if fragments {
 		testutil.Hive(t, filepath.Join(cfh.RegistryDir("PetApp"), "User.reg"),
 			`Software\PetApp`, map[string]string{"licence": `"abc"`})
+	}
+	// the core is only a reference when it says where it came from
+	if err := internal.SaveCoreMeta(cfh, "pet", internal.CoreMeta{
+		Fresh: true, Runner: "System/Wine/11.18", Arch: "win64", Created: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
 	}
 	return cfh, prefix
 }
@@ -291,7 +306,7 @@ func TestCoreIsWrittenOnlyWhenComposingFresh(t *testing.T) {
 	testutil.Hive(t, filepath.Join(prefix, "system.reg"), `Software\Demo`, map[string]string{"v": `"1"`})
 
 	// fresh: core appears under Support/Prefixes/Core
-	if err := setupCoreAndTemp(cfh, prefix, filepath.Join(prefix, "drive_c/users/u"), "demo", true, false); err != nil {
+	if err := setupCoreAndTemp(cfh, prefix, filepath.Join(prefix, "drive_c/users/u"), internal.NewManifest(cfh, "demo", "System/Wine/x"), "wine", true, false); err != nil {
 		t.Fatal(err)
 	}
 	core := filepath.Join(cfh.CoreDir("demo"), "system.reg")
@@ -301,7 +316,7 @@ func TestCoreIsWrittenOnlyWhenComposingFresh(t *testing.T) {
 
 	// refresh of a populated prefix: the core must not absorb the drift
 	testutil.Hive(t, filepath.Join(prefix, "system.reg"), `Software\AddedLater`, map[string]string{"v": `"2"`})
-	if err := setupCoreAndTemp(cfh, prefix, filepath.Join(prefix, "drive_c/users/u"), "demo", false, false); err != nil {
+	if err := setupCoreAndTemp(cfh, prefix, filepath.Join(prefix, "drive_c/users/u"), internal.NewManifest(cfh, "demo", "System/Wine/x"), "wine", false, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := testutil.ReadFile(t, core); strings.Contains(got, "AddedLater") {
@@ -314,7 +329,7 @@ func TestCoreSurvivesDeletingTheCache(t *testing.T) {
 	cfh := mustPool(t)
 	prefix := filepath.Join(cfh.Prefixes, "demo")
 	testutil.MakePrefix(t, prefix)
-	if err := setupCoreAndTemp(cfh, prefix, filepath.Join(prefix, "drive_c/users/u"), "demo", true, false); err != nil {
+	if err := setupCoreAndTemp(cfh, prefix, filepath.Join(prefix, "drive_c/users/u"), internal.NewManifest(cfh, "demo", "System/Wine/x"), "wine", true, false); err != nil {
 		t.Fatal(err)
 	}
 

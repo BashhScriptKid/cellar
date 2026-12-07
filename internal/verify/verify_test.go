@@ -9,6 +9,7 @@ import (
 	"Cellar/internal"
 
 	"Cellar/internal/testutil"
+	"time"
 )
 
 // userCurrent mirrors what verify does when $USER is unset.
@@ -45,9 +46,20 @@ func healthyPool(t *testing.T) internal.CellarFH {
 		testutil.Hive(t, h.file, `Software\Editor`, map[string]string{"v": `"1"`})
 		testutil.WriteFile(t, filepath.Join(cfh.CoreDir("demo"), h.name+".reg"), testutil.ReadFile(t, h.file))
 	}
+	trustedCore(t, cfh, "demo")
 	testutil.Hive(t, filepath.Join(cfh.RegistryDir("Editor"), "User.reg"),
 		`Software\Editor`, map[string]string{"v": `"1"`})
 	return cfh
+}
+
+// trustedCore gives a fixture core the provenance drift requires.
+func trustedCore(t *testing.T, cfh internal.CellarFH, prefix string) {
+	t.Helper()
+	if err := internal.SaveCoreMeta(cfh, prefix, internal.CoreMeta{
+		Fresh: true, Runner: "System/Wine/11.18", Arch: "win64", Created: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestRunOnHealthyPool(t *testing.T) {
@@ -301,6 +313,7 @@ func composeDriftFixture(t *testing.T, liveKeys map[string]map[string]string) (i
 		testutil.Hive(t, h.file, `Software\Baseline`, map[string]string{"v": `"1"`})
 		testutil.WriteFile(t, filepath.Join(cfh.CoreDir("pet"), h.name+".reg"), testutil.ReadFile(t, h.file))
 	}
+	trustedCore(t, cfh, "pet")
 
 	// the live hives then drift beyond the baseline
 	for key, values := range liveKeys {
