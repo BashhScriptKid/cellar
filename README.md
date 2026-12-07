@@ -161,9 +161,24 @@ the parts that are uncomfortable:
 ## Building
 
 ```sh
-go build -o cellar .
-go test ./...          # no Wine, no network, no root
+make build     # static, stripped, reproducible: 3.4 MB
+make test      # no Wine, no network, no root
 ```
+
+`make build` is `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"`. The result is
+a static binary with no libc dependency, and it is reproducible — the same commit
+built in a different directory produces the same bytes.
+
+What the flags cost: `-s -w` strips DWARF and the symbol table, so `dlv` and
+`go tool nm` have nothing to read. `make debug` builds unstripped when you need
+them. Panic traces still carry `file:line` (module-relative thanks to
+`-trimpath`), and `go version -m cellar` still reports the module and its
+dependencies.
+
+`CGO_ENABLED=0` changes exactly one thing: `os/user` reads `/etc/passwd` instead
+of asking NSS. On a host where the account lives only in LDAP or SSSD,
+`user.Current()` fails and Cellar falls back to `$USER`/`$UID` — which is what
+those fallbacks are for.
 
 Requirements at runtime: Linux with user namespaces, `bubblewrap`, `unshare`, a Wine runner tree under `System/Wine/<version>`, and `rsync` for `migrate`.
 
