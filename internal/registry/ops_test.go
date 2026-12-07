@@ -380,3 +380,63 @@ func contains(list []string, want string) bool {
 	}
 	return false
 }
+
+// Seeding must add what the fragment mentions and leave the rest of the hive
+// alone. MergeInto does the opposite by design; using it here deleted 70 keys
+// and 1582 values from a real user.reg during compose.
+func TestSeedNeverDeletes(t *testing.T) {
+	prefix := registry.New()
+	prefix.Arch = "win64"
+	prefix.Key(`Software\Existing`).Values["keep"] = sz("yes")
+	prefix.Key(`Software\Existing\Nested`).Values["also"] = sz("yes")
+	prefix.Key(`Other\Unrelated`).Values["x"] = dword(1)
+
+	fragment := registry.New()
+	fragment.Arch = "win64"
+	fragment.Key(`Software\Existing`).Values["new"] = sz("added")
+
+	roots, err := registry.ParseRoots([]string{"HKCU"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged := registry.Seed(fragment, prefix, roots, registry.ScopeUser)
+
+	for _, key := range []string{`Software\Existing`, `Software\Existing\Nested`, `Other\Unrelated`} {
+		if _, ok := merged.Keys[key]; !ok {
+			t.Errorf("Seed dropped key %q", key)
+		}
+	}
+	if got := merged.Keys[`Software\Existing`].Values["keep"]; string(got.Data) != "yes\x00" {
+		t.Errorf("Seed dropped an existing value: %+v", got)
+	}
+	if got := merged.Keys[`Software\Existing`].Values["new"]; string(got.Data) != "added\x00" {
+		t.Errorf("Seed did not write the fragment value: %+v", got)
+	}
+}
+
+func TestPlanSeedAsksForNoDeletions(t *testing.T) {
+	prefix := registry.New()
+	prefix.Arch = "win64"
+	prefix.Key(`Software\Other`).Values["gone"] = sz("x")
+
+	fragment := registry.New()
+	fragment.Arch = "win64"
+	fragment.Key(`Software\Mine`).Values["v"] = sz("1")
+
+	roots, err := registry.ParseRoots([]string{"HKCU"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := registry.PlanSeed(fragment, prefix, roots, registry.ScopeUser)
+	if len(plan.DeleteKeys) != 0 || len(plan.DeleteValues) != 0 {
+		t.Errorf("PlanSeed proposed deletions: %+v", plan)
+	}
+	if len(plan.WriteValues) != 1 {
+		t.Errorf("PlanSeed should write the one fragment value, got %+v", plan.WriteValues)
+	}
+
+	// the destructive plan stays available, explicitly
+	if prune := registry.PlanMerge(fragment, prefix, roots, registry.ScopeUser); len(prune.DeleteKeys) != 1 {
+		t.Errorf("PlanMerge should still propose the deletion for --prune, got %+v", prune)
+	}
+}

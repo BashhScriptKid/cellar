@@ -319,6 +319,75 @@ func PlanMerge(fragment, prefix *Reg, roots []Root, scope Scope) MergePlan {
 	return plan
 }
 
+// PlanSeed reports what Seed will write, and never asks for a deletion.
+func PlanSeed(fragment, prefix *Reg, roots []Root, scope Scope) MergePlan {
+	var plan MergePlan
+	keys := make([]string, 0, len(fragment.Keys))
+	for k := range fragment.Keys {
+		if Under(k, roots, scope) {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+
+	for _, key := range keys {
+		var pv map[string]Value
+		if pk, ok := prefix.Keys[key]; ok {
+			pv = pk.Values
+		}
+		names := make([]string, 0, len(fragment.Keys[key].Values))
+		for name := range fragment.Keys[key].Values {
+			names = append(names, name)
+		}
+		slices.SortFunc(names, compareValueNames)
+		for _, name := range names {
+			if cur, ok := pv[name]; !ok || !cur.Equal(fragment.Keys[key].Values[name]) {
+				plan.WriteValues = append(plan.WriteValues, ValueRef{Key: key, Name: name})
+			}
+		}
+	}
+	return plan
+}
+
+// Seed writes everything fragment mentions into prefix and touches nothing else.
+//
+// This is the compose direction: a fragment says "my app needs these keys", and
+// seeding must not have an opinion about the rest of the hive.
+//
+// MergeInto is not this. It makes the target match the fragment inside the given
+// roots, deleting keys and values the fragment does not mention — right for
+// `registry merge --prune`, wrong for seeding. Composing a real prefix with a
+// one-key fragment deleted 70 keys and 1582 values from user.reg, which Wine
+// then partly regenerated, so the damage only showed up in app state.
+func Seed(fragment, prefix *Reg, roots []Root, scope Scope) *Reg {
+	out := New()
+	out.Arch = prefix.Arch
+	if out.Arch == "" {
+		out.Arch = fragment.Arch
+	}
+
+	for key, entry := range prefix.Keys {
+		dst := out.Key(key)
+		maps.Copy(dst.Attrs, entry.Attrs)
+		for name, val := range entry.Values {
+			dst.Values[name] = val.Clone()
+		}
+	}
+
+	for key, entry := range fragment.Keys {
+		if !Under(key, roots, scope) {
+			continue
+		}
+		dst := out.Key(key)
+		maps.Copy(dst.Attrs, entry.Attrs)
+		for name, val := range entry.Values {
+			dst.Values[name] = val.Clone()
+		}
+	}
+
+	return out
+}
+
 // MergeInto returns a new Reg with fragment's declared roots enforced onto prefix.
 func MergeInto(fragment, prefix *Reg, roots []Root, scope Scope) *Reg {
 	out := New()

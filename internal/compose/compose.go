@@ -306,7 +306,8 @@ func mergeFragmentInProcess(fragPath, targetPath, rootSpec string) error {
 		return err
 	}
 
-	merged := registry.MergeInto(frag, target, roots, scope)
+	// Seed, not MergeInto: a fragment must add its keys, never prune the hive.
+	merged := registry.Seed(frag, target, roots, scope)
 	return os.WriteFile(targetPath, []byte(merged.Dump()), 0o644)
 }
 

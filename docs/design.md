@@ -216,6 +216,17 @@ re-added later updates only the values it carries. Replacing would silently drop
 earlier state — that was a real bug in the first implementation, where a second
 session wiped the first session's licence value.
 
+**Seeding is additive too, and this one went wrong the other way.** `compose`
+writes the fragment's keys into the prefix and prunes nothing. The first version
+reused the same merge as `registry merge`, which makes the target *match* the
+fragment inside the given root — so seeding a one-key fragment into a real
+`user.reg` deleted 70 keys and 1582 values, and Wine then regenerated enough of
+its own defaults that the prefix still booted and `verify` still passed. The loss
+was invisible until an app looked for state it had written directly into the
+prefix. `registry.Seed` is now a separate function, `registry merge --prune` is
+the explicit destructive variant, and nothing in `compose` calls it. A `--rebuild`
+still discards untracked prefix state, because rebuilding *is* reprojection.
+
 Rules:
 
 - Seeding happens in `compose`, for every app named in `[[apps]]` or

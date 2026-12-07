@@ -580,11 +580,12 @@ func cmdRegistry(args []string) error {
 	case "merge":
 		fs := flag.NewFlagSet("registry merge", flag.ExitOnError)
 		apply := fs.Bool("apply", false, "write changes to prefix hive")
+		prune := fs.Bool("prune", false, "also delete keys and values the fragment does not mention")
 		var rootSpecs multiFlag
 		fs.Var(&rootSpecs, "root", "registry root (repeatable)")
 		parseVerbFlags(fs, args[1:])
 		if fs.NArg() < 2 {
-			return fmt.Errorf("usage: cellar registry merge --root <HKLM/...> [--apply] <fragment> <prefix.reg>")
+			return fmt.Errorf("usage: cellar registry merge --root <HKLM/...> [--apply] [--prune] <fragment> <prefix.reg>")
 		}
 		roots, err := registry.ParseRoots(rootSpecs)
 		if err != nil {
@@ -603,9 +604,19 @@ func cmdRegistry(args []string) error {
 		if err != nil {
 			return err
 		}
-		plan := registry.PlanMerge(frag, prefix, roots, scope)
+		// Additive by default: a fragment adds its keys. Deleting everything the
+		// fragment does not mention is a separate, explicit request, because
+		// doing it by accident is how a one-key fragment wiped 70 keys.
+		plan := registry.PlanSeed(frag, prefix, roots, scope)
+		if *prune {
+			prunePlan := registry.PlanMerge(frag, prefix, roots, scope)
+			plan.DeleteKeys, plan.DeleteValues = prunePlan.DeleteKeys, prunePlan.DeleteValues
+		}
 		fmt.Printf("plan for %s\n  delete keys:   %d\n  delete values: %d\n  write values:  %d\n",
 			targetPath, len(plan.DeleteKeys), len(plan.DeleteValues), len(plan.WriteValues))
+		if !*prune {
+			fmt.Println("  (additive; pass --prune to delete what the fragment omits)")
+		}
 		if !*apply {
 			fmt.Println("\ndry run; pass --apply to rewrite (a .registry.bak backup is kept)")
 			return nil
@@ -617,7 +628,10 @@ func cmdRegistry(args []string) error {
 		if err := os.WriteFile(targetPath+".registry.bak", raw, 0o644); err != nil {
 			return err
 		}
-		merged := registry.MergeInto(frag, prefix, roots, scope)
+		merged := registry.Seed(frag, prefix, roots, scope)
+		if *prune {
+			merged = registry.MergeInto(frag, prefix, roots, scope)
+		}
 		return os.WriteFile(targetPath, []byte(merged.Dump()), 0o644)
 
 	case "absorb":
