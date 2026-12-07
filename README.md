@@ -171,4 +171,6 @@ Requirements at runtime: Linux with user namespaces, `bubblewrap`, `unshare`, a 
 
 Early. The command surface matches a working shell prototype, and the parts that decide what to do (manifests, the registry algebra, deduplication, verification) are covered by tests. The parts that actually launch Wine are covered by hand, against a real pool, because faking them proves nothing.
 
+Not ready for use (there isn't even a subcommand to init it yet lol), I'm focusing on improving the subsystem first until it's good enough to be used by everyone
+
 Not yet built: machine-readable output (`--porcelain`), Lua scripting for hooks, and anything Windows-side.
