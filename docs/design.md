@@ -96,10 +96,12 @@ runtime/prefix hygiene rules below exist at all.
 │   │   ├── Internal/             Local      (machine-local app data)
 │   │   ├── Private/              Roaming    (per-user app data)
 │   │   ├── Public/               ProgramData
-│   │   └── Registries/<app>/     System.reg, User.reg
-│   └── Cache/
+│   │   └── Registries/<app>/     per-app registry fragments (System, User)
+│   ├── Prefixes/                 prefix-scoped state
+│   │   └── Registries/<prefix>/  fragments captured for a whole prefix
+│   └── Cache/                    everything here must be safe to delete
 │       ├── Temp/<prefix>/        windows/temp and AppData/Local/Temp target
-│       └── Base/<prefix>.*.reg   compose output, the fold baseline
+│       └── Base/<prefix>.*.reg   fold baseline (see below: it is not cache)
 ├── Unix/                         host directories exposed to Windows apps
 └── User/                         the single home a sandboxed app sees
 ```
@@ -114,10 +116,62 @@ Invariants:
   never be hardlink-deduped.
 - `Support/Applications/Registries/` is part of the pool's source of truth. Never
   symlinked into a prefix, never deduped.
-- `Support/Cache/` is runtime state: fold baselines and `Temp`. Never shared by
-  inode, never referenced from a manifest as payload.
+- `Support/Cache/` is runtime state: never shared by inode, never referenced from
+  a manifest as payload, and deleting it must never change behaviour — see "what
+  lives under Support" for the one entry that currently breaks that promise.
 - `User/` must be a real directory. `bwrap` refuses to mount over a symlink
   destination.
+
+## What lives under Support
+
+`Support/` is keyed by **who owns the state**, not by which tool wrote it:
+
+| Bucket | Owner | Contents |
+| --- | --- | --- |
+| `Applications/<app>/` | one application | payloads, AppData buckets |
+| `Applications/Registries/<app>/` | one application | registry fragments a session folded |
+| `Prefixes/<prefix>/` | one prefix | state that belongs to the prefix as a whole |
+| `Cache/` | nobody | anything reconstructible |
+| `User/` | the Windows user | the single `$HOME` a sandboxed app sees |
+
+A path earns a place under `Prefixes/` only if **all three** hold:
+
+1. **Irrecoverable.** Nothing regenerates it. If `compose` can recreate it, it is
+   cache and belongs in `Cache/`.
+2. **Load-bearing.** Losing it silently breaks a fold, a drift measurement, or a
+   rebuild. "Nice to keep" is not a reason.
+3. **Prefix-scoped.** Keyed by one prefix, not by an app (`Applications/`) or by
+   the user (`User/`). State that is really per-app or per-user does not become
+   prefix state by being convenient.
+
+The rule exists to stop `Prefixes/` becoming a drawer, so every entry states what
+breaks without it:
+
+| Path | If deleted |
+| --- | --- |
+| `Prefixes/Registries/<prefix>/{System,User}.reg` | `compose` seeds nothing back; `--rebuild` loses the captured state; `verify` reports the prefix as undescribed |
+| `Cache/Base/<prefix>.{system,user}.reg` | **(should not be possible)** every later fold fails — `absorb` needs the baseline to compute a delta — and `InspectDrift` cannot measure anything. This is state wearing a cache's name, and it is why `Baselines/` under `Prefixes/` is the intended home. |
+| `Cache/Temp/<prefix>/` | nothing: compose recreates it |
+| `Cache/` as a whole | nothing, once baselines move out. That is the invariant to test, not to assume. |
+
+Considered and **not** adopted under `Prefixes/`:
+
+- **`Homes/<prefix>/`** — a per-prefix `$HOME`. It fails test 2: nothing breaks if
+  it is absent, and it multiplies the one home that the pool deliberately shares,
+  which is most of the disk saving. It also fixes less than it appears to:
+  `Documents` and `Saved Games` are `%USERPROFILE%\…` *inside* the prefix, not
+  under `$HOME`, so only `$HOME`-using apps benefit. `home_bind` stays a free
+  manifest path; a manifest may point it anywhere, including a directory it
+  creates itself, without the layout growing a field for it.
+- **`Overrides/<prefix>/`** — drop-ins such as `dxvk.conf`. Fails test 2 today:
+  no code reads them, and DXVK looks beside the executable or at
+  `DXVK_CONFIG_FILE`, so a game's conf already has a durable home next to its
+  payload in `Applications/<app>/`. Prefix-wide knobs need the manifest to name
+  them (an `[env]` table that `run` exports) before they need a directory.
+- **`Logs/<prefix>/`** — fails tests 1 and 2, and is the fastest-growing thing
+  that could land in the one bucket labelled "never delete this". Sessions run on
+  tmpfs and deliberately leave nothing behind. If logs are wanted, they are cache:
+  `Cache/Logs/<prefix>/`, size-capped, switched on by a flag, removed by `gc`.
 - Hardlinks only work within one filesystem. A pool on the root ext-family
   filesystem and a home on btrfs means moves between them are copies — cheap
   enough to be worth not papering over.
