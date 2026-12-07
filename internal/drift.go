@@ -13,7 +13,6 @@ import (
 type DriftReport struct {
 	HasBaseline     bool
 	CoreTrusted     bool
-	HasFragments    bool
 	UntrackedKeys   int
 	UntrackedValues int
 	UnlinkedAppData []string
@@ -29,7 +28,10 @@ type DriftReport struct {
 // Do you have emotional attachment to your Wine Prefix?
 // Don't. It'll give you headaches.
 func (d DriftReport) IsPet() bool {
-	return !d.HasBaseline || !d.CoreTrusted || !d.HasFragments ||
+	// A trusted core plus zero drift means a rebuild reproduces the prefix, with
+	// or without fragments: capture exists to drive drift to zero, and counting
+	// fragments separately made a pristine prefix look like a pet.
+	return !d.HasBaseline || !d.CoreTrusted ||
 		d.UntrackedKeys > 0 || d.UntrackedValues > 0 ||
 		len(d.UnlinkedAppData) > 0
 }
@@ -40,11 +42,6 @@ func (d DriftReport) Reasons() []string {
 		reasons = append(reasons, "no core hives for this prefix (compose has not run here; if this pool predates Support/Prefixes/Core, run cellar migrate-core)")
 	} else if !d.CoreTrusted {
 		reasons = append(reasons, "core has no provenance, so it is not known to be what a rebuild would produce (run cellar capture, or compose --rebuild)")
-	}
-	if !d.HasFragments {
-		// compose --rebuild re-runs wineboot and seeds fragments; it does not
-		// replay the baseline. With no fragments, a rebuild restores nothing.
-		reasons = append(reasons, "no registry fragments for its apps, so compose --rebuild restores none of this")
 	}
 	if d.UntrackedKeys > 0 || d.UntrackedValues > 0 {
 		reasons = append(reasons, fmt.Sprintf("%d keys and %d values written outside a session since the last compose, which no fold will ever capture",
@@ -64,7 +61,6 @@ func InspectDrift(cfh CellarFH, m Manifest, prefixDir string) DriftReport {
 	prefixName := filepath.Base(prefixDir)
 
 	if !FileExists(ComposeStampPath(prefixDir)) && !FileExists(LegacyComposeStampPath(prefixDir)) {
-		report.HasFragments = fragmentsExist(cfh, m)
 		report.UnlinkedAppData = scanUnlinkedAppData(prefixDir)
 		return report
 	}
@@ -104,7 +100,6 @@ func InspectDrift(cfh CellarFH, m Manifest, prefixDir string) DriftReport {
 	}
 	report.HasBaseline = true
 	report.CoreTrusted = CoreTrusted(cfh, prefixName)
-	report.HasFragments = len(sysFrags)+len(usrFrags) > 0
 
 	sysKeys, sysVals := countHiveDrift(sysBase, filepath.Join(prefixDir, "system.reg"), sysFrags, "HKLM")
 	usrKeys, usrVals := countHiveDrift(usrBase, filepath.Join(prefixDir, "user.reg"), usrFrags, "HKCU")
@@ -200,22 +195,4 @@ func scanUnlinkedAppData(prefixDir string) []string {
 	scanDir(filepath.Join(prefixDir, "drive_c/ProgramData"), "ProgramData")
 	slices.Sort(unlinked)
 	return unlinked
-}
-
-// fragmentsExist reports whether any declared app has a registry fragment yet.
-func fragmentsExist(cfh CellarFH, m Manifest) bool {
-	if FileExists(filepath.Join(cfh.SupportPrefixesRegistries, m.Prefix, "System.reg")) ||
-		FileExists(filepath.Join(cfh.SupportPrefixesRegistries, m.Prefix, "User.reg")) {
-		return true
-	}
-	for _, app := range m.Apps {
-		if app.Name == "" {
-			continue
-		}
-		if FileExists(filepath.Join(cfh.RegistryDir(app.Name), "System.reg")) ||
-			FileExists(filepath.Join(cfh.RegistryDir(app.Name), "User.reg")) {
-			return true
-		}
-	}
-	return false
 }

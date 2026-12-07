@@ -9,6 +9,7 @@ import (
 	"Cellar/internal"
 
 	"Cellar/internal/testutil"
+	"time"
 )
 
 // --- fixtures ---------------------------------------------------------------
@@ -367,6 +368,11 @@ func TestCaptureRegistryWritesAPrefixFragment(t *testing.T) {
 	testutil.Hive(t, filepath.Join(core, "system.reg"), `Software\Pet`, map[string]string{"base": `"1"`})
 	testutil.Hive(t, filepath.Join(prefix, "user.reg"), `Software\Pet`, map[string]string{"base": `"1"`, "licence": `"abc"`})
 	testutil.Hive(t, filepath.Join(prefix, "system.reg"), `Software\Pet`, map[string]string{"base": `"1"`})
+	if err := internal.SaveCoreMeta(cfh, "pet", internal.CoreMeta{
+		Fresh: true, Runner: "System/Wine/x", Arch: "win64", Created: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	res, err := CaptureRegistry(cfh, CaptureRegistryOptions{
 		PrefixName: "pet",

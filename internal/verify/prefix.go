@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"Cellar/internal"
+
+	"Cellar/internal/registry"
 )
 
 var validBridgeAliasRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -78,6 +80,18 @@ func verifyPrefix(cfh internal.CellarFH, name, conf, prefix string, deep bool) (
 			pFail("missing drive_c")
 		}
 		prefixOK = hasReg && hasDriveC
+	}
+
+	// A capture that does not parse would be seeded into the prefix by the next
+	// compose, or silently ignored here — either way it fails late. Catch it now.
+	for _, hive := range []string{"System", "User"} {
+		frag := filepath.Join(cfh.SupportPrefixesRegistries, name, hive+".reg")
+		if !internal.FileExists(frag) {
+			continue
+		}
+		if _, err := registry.ParseFile(frag); err != nil {
+			pFail("prefix fragment %s.reg does not parse: %v", hive, err)
+		}
 	}
 
 	// Cores used to live in Support/Cache/Base, which is meant to be deletable.

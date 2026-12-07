@@ -336,9 +336,6 @@ func TestVerifyWarnsAboutStateWrittenOutsideASession(t *testing.T) {
 	if !strings.Contains(out, "written outside a session") {
 		t.Errorf("untracked registry state was not reported:\n%s", out)
 	}
-	if !strings.Contains(out, "no registry fragments") {
-		t.Errorf("missing fragments were not reported:\n%s", out)
-	}
 }
 
 // State that a fragment does describe is not drift: rebuild restores it.
@@ -393,7 +390,7 @@ func TestPrefixFragmentCountsAsDescribedState(t *testing.T) {
 	if strings.Contains(out, "written outside a session") {
 		t.Errorf("a captured prefix still reports drift:\n%s", out)
 	}
-	if strings.Contains(out, "no registry fragments") {
-		t.Errorf("the prefix scoped fragment was not counted:\n%s", out)
+	if !strings.Contains(out, "ok") && strings.Contains(out, "WARN") {
+		t.Errorf("a captured prefix still warns:\n%s", out)
 	}
 }

@@ -223,8 +223,9 @@ func mustPool(t *testing.T) internal.CellarFH {
 	return cfh
 }
 
-// petPrefix builds a prefix holding registry state that no fragment describes.
-func petPrefix(t *testing.T, fragments bool) (internal.CellarFH, string) {
+// petPrefix builds a prefix holding registry state beyond its core. With trust,
+// the core carries provenance, which is what makes it a usable reference.
+func petPrefix(t *testing.T, trust bool) (internal.CellarFH, string) {
 	t.Helper()
 	cfh := mustPool(t)
 	runner := testutil.MakeRunner(t, cfh.Root, "11.18")
@@ -246,15 +247,13 @@ func petPrefix(t *testing.T, fragments bool) (internal.CellarFH, string) {
 		testutil.Hive(t, h.file, `Software\PetApp`, map[string]string{"licence": `"abc"`})
 		testutil.WriteFile(t, filepath.Join(cfh.CoreDir("pet"), h.name+".reg"), testutil.ReadFile(t, h.file))
 	}
-	if fragments {
-		testutil.Hive(t, filepath.Join(cfh.RegistryDir("PetApp"), "User.reg"),
-			`Software\PetApp`, map[string]string{"licence": `"abc"`})
-	}
-	// the core is only a reference when it says where it came from
-	if err := internal.SaveCoreMeta(cfh, "pet", internal.CoreMeta{
-		Fresh: true, Runner: "System/Wine/11.18", Arch: "win64", Created: time.Now(),
-	}); err != nil {
-		t.Fatal(err)
+	if trust {
+		// the core is only a reference when it says where it came from
+		if err := internal.SaveCoreMeta(cfh, "pet", internal.CoreMeta{
+			Fresh: true, Runner: "System/Wine/11.18", Arch: "win64", Created: time.Now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return cfh, prefix
 }
@@ -289,12 +288,14 @@ func TestRebuildForceDiscardsAPetPrefix(t *testing.T) {
 	}
 }
 
-func TestRebuildAllowedWhenFragmentsCoverTheState(t *testing.T) {
+// With provenance, the core itself is the description: zero drift means a
+// rebuild reproduces the prefix, and fragments are not required.
+func TestRebuildAllowedWhenTheCoreIsTrustedAndDriftIsZero(t *testing.T) {
 	cfh, _ := petPrefix(t, true)
 
 	err := Run(cfh, Options{Name: "pet", Rebuild: true})
 	if err != nil && strings.Contains(err.Error(), "refusing to --rebuild") {
-		t.Fatalf("a fully described prefix was refused: %v", err)
+		t.Fatalf("a trusted, undrifted prefix was refused: %v", err)
 	}
 }
 

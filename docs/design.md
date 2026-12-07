@@ -192,7 +192,7 @@ Every entry states what breaks without it:
 | Path | If deleted |
 | --- | --- |
 | `Prefixes/Registries/<prefix>/{System,User}.reg` | `compose` seeds nothing back, `--rebuild` loses the captured state, `verify` calls the prefix undescribed |
-| `Prefixes/Core/<prefix>/core.toml` | the core's provenance; without it the core is not trusted as a reference and `--rebuild` stays refused |
+| `Prefixes/Core/<prefix>/core.toml` | the core's provenance; without it the core is not trusted as a reference and `--rebuild` stays refused. `cellar capture` rebuilds the core and writes it |
 | `Prefixes/Core/<prefix>/{system,user}.reg` | every later fold fails — `absorb` needs the core to compute a delta — and `InspectDrift` cannot measure anything. Only a fresh compose rewrites it: refreshing a populated prefix must not, or the core absorbs the drift it exists to detect. Cores left in `Support/Cache/Base/` are moved out by `cellar migrate-core` (or any compose); reads never fall back, so a stale copy cannot shadow a real core |
 | `Prefixes/Profile/<prefix>/` | the user's `Documents` / `Saved Games` for that prefix; the symlinks inside the prefix dangle and `verify` fails |
 | `Cache/Temp/<prefix>/` | nothing; compose recreates it |
@@ -205,7 +205,11 @@ it may be a snapshot of a prefix that had already drifted, in which case
 comparing against it would hide exactly the drift it should reveal. Such a core is
 reported as untrusted rather than assumed fresh; `primary` in the reference pool is
 the worked example, its core having been taken by a `--refresh` before the
-fresh-only rule existed.
+fresh-only rule existed. `cellar capture` fixes it: when a prefix has no core, or
+one without provenance, capture builds a fresh `wineboot` baseline, installs it as
+the core with provenance, and records only the delta as a fragment. That is how a
+prefix that never went through `compose` — a launcher-managed one, say — acquires
+a reference it can be measured against at all.
 
 Two names, deliberately different, because they name different things: the
 **core** is the prefix's registry as a fresh `compose` left it — the state
@@ -357,7 +361,8 @@ Rules:
   `Support/Prefixes/Registries/<prefix>/` — the state a prefix had before it was
   described per app. `cellar capture` writes that capture; it records the delta
   against the core, so it describes a prefix without restating what `compose`
-  installs.
+  installs. A rebuild is allowed when the core is trusted and drift is zero —
+  fragments are how drift gets to zero, not a separate condition.
 - `flock` per *(prefix, app)*: an app cannot race itself; different apps may run
   concurrently against one prefix.
 - A crashed session leaves nothing to clean up: the upper layer lives on tmpfs
