@@ -99,11 +99,11 @@ runtime/prefix hygiene rules below exist at all.
 │   │   └── Registries/<app>/     per-app registry fragments (System, User)
 │   ├── Prefixes/                 prefix-scoped state
 │   │   ├── Registries/<prefix>/  fragments captured for a whole prefix
-│   │   ├── Baselines/<prefix>/   compose-time hives (today: Cache/Base/, wrong place)
+│   │   ├── Core/<prefix>/        hives as a fresh compose left them
 │   │   └── Profile/<prefix>/     externalised %USERPROFILE% dirs (planned)
 │   └── Cache/                    everything here must be safe to delete
 │       ├── Temp/<prefix>/        windows/temp and AppData/Local/Temp target
-│       └── Base/<prefix>.*.reg   fold baseline — not cache, see below
+│       └── Base/<prefix>.*.reg   legacy core location, read-only fallback
 ├── Unix/                         host directories exposed to Windows apps
 └── User/                         the single home a sandboxed app sees
 ```
@@ -192,16 +192,18 @@ Every entry states what breaks without it:
 | Path | If deleted |
 | --- | --- |
 | `Prefixes/Registries/<prefix>/{System,User}.reg` | `compose` seeds nothing back, `--rebuild` loses the captured state, `verify` calls the prefix undescribed |
-| `Prefixes/Baselines/<prefix>/{system,user}.reg` | every later fold fails — `absorb` needs the baseline to compute a delta — and `InspectDrift` cannot measure anything. **Today this lives in `Cache/Base/`, which is the bug** |
+| `Prefixes/Core/<prefix>/{system,user}.reg` | every later fold fails — `absorb` needs the core to compute a delta — and `InspectDrift` cannot measure anything. Only a fresh compose rewrites it: refreshing a populated prefix must not, or the core absorbs the drift it exists to detect. Pools from before `Core/` keep theirs in `Cache/Base/`, read as a fallback |
 | `Prefixes/Profile/<prefix>/` | the user's `Documents` / `Saved Games` for that prefix; the symlinks inside the prefix dangle and `verify` fails |
 | `Cache/Temp/<prefix>/` | nothing; compose recreates it |
 | `Cache/` as a whole | nothing, once baselines move out. That is an invariant to test, not to assume. |
 
-Two names, deliberately different, because they name different things: a
-**baseline** is a registry snapshot (`system.reg`, `user.reg` taken at compose
-time), a **profile** is the set of `%USERPROFILE%` directories a prefix keeps
-across rebuilds. "Base" was ambiguous — it read as either, and the fold baseline
-ended up in the cache because of it.
+Two names, deliberately different, because they name different things: the
+**core** is the prefix's registry as a fresh `compose` left it — the state
+underneath the layers that use adds on top — while the **profile** is the set of
+`%USERPROFILE%` directories a prefix keeps across rebuilds. The core is a
+reference for diffs, not a backup: restoring it would drop everything folded into
+fragments since. "Base" named neither, and being ambiguous it read as cache, which
+is how the fold's reference ended up in the bucket that may be deleted.
 
 ### Considered, and why it is not a field or a directory
 

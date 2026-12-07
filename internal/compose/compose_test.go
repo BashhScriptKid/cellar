@@ -282,3 +282,70 @@ func TestRebuildAllowedWhenFragmentsCoverTheState(t *testing.T) {
 		t.Fatalf("a fully described prefix was refused: %v", err)
 	}
 }
+
+// The core is the state before use, so only a fresh compose may write it.
+func TestCoreIsWrittenOnlyWhenComposingFresh(t *testing.T) {
+	cfh := mustPool(t)
+	prefix := filepath.Join(cfh.Prefixes, "demo")
+	testutil.MakePrefix(t, prefix)
+	testutil.Hive(t, filepath.Join(prefix, "system.reg"), `Software\Demo`, map[string]string{"v": `"1"`})
+
+	// fresh: core appears under Support/Prefixes/Core
+	if err := setupCoreAndTemp(cfh, prefix, filepath.Join(prefix, "drive_c/users/u"), "demo", true, false); err != nil {
+		t.Fatal(err)
+	}
+	core := filepath.Join(cfh.CoreDir("demo"), "system.reg")
+	if !internal.FileExists(core) {
+		t.Fatalf("fresh compose did not write the core: %s", core)
+	}
+
+	// refresh of a populated prefix: the core must not absorb the drift
+	testutil.Hive(t, filepath.Join(prefix, "system.reg"), `Software\AddedLater`, map[string]string{"v": `"2"`})
+	if err := setupCoreAndTemp(cfh, prefix, filepath.Join(prefix, "drive_c/users/u"), "demo", false, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := testutil.ReadFile(t, core); strings.Contains(got, "AddedLater") {
+		t.Error("refreshing a populated prefix overwrote the core with drifted state")
+	}
+}
+
+// Deleting the cache must never change behaviour: the core is not cache.
+func TestCoreSurvivesDeletingTheCache(t *testing.T) {
+	cfh := mustPool(t)
+	prefix := filepath.Join(cfh.Prefixes, "demo")
+	testutil.MakePrefix(t, prefix)
+	if err := setupCoreAndTemp(cfh, prefix, filepath.Join(prefix, "drive_c/users/u"), "demo", true, false); err != nil {
+		t.Fatal(err)
+	}
+
+	before := map[string]string{
+		"system": cfh.CoreHive("demo", "system"),
+		"user":   cfh.CoreHive("demo", "user"),
+	}
+	if err := os.RemoveAll(cfh.SupportCaches); err != nil {
+		t.Fatal(err)
+	}
+	for hive, path := range before {
+		if got := cfh.CoreHive("demo", hive); got != path {
+			t.Errorf("%s core moved after deleting the cache: %q -> %q", hive, path, got)
+		}
+		if !internal.FileExists(path) {
+			t.Errorf("%s core vanished with the cache", hive)
+		}
+	}
+}
+
+// Pools composed before Core existed keep their hives in Cache/Base; reads must
+// still find them so an upgrade does not make every fold fail at once.
+func TestCoreHiveFallsBackToTheLegacyLocation(t *testing.T) {
+	cfh := mustPool(t)
+	testutil.WriteFile(t, filepath.Join(cfh.CacheBaseDir(), "old.system.reg"), "WINE REGISTRY Version 2\n")
+	if got := cfh.CoreHive("old", "system"); got != filepath.Join(cfh.CacheBaseDir(), "old.system.reg") {
+		t.Fatalf("legacy core not found: %q", got)
+	}
+	// and once a core exists it wins
+	testutil.WriteFile(t, filepath.Join(cfh.CoreDir("old"), "system.reg"), "WINE REGISTRY Version 2\n")
+	if got := cfh.CoreHive("old", "system"); got != filepath.Join(cfh.CoreDir("old"), "system.reg") {
+		t.Fatalf("core did not take precedence over the legacy path: %q", got)
+	}
+}

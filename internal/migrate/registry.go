@@ -1,0 +1,167 @@
+package migrate
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+
+	"Cellar/internal"
+	"Cellar/internal/registry"
+)
+
+type CaptureRegistryOptions struct {
+	PrefixName string
+	PrefixDir  string
+	Runner     string // optional relative path under /Windows (e.g. System/Wine/wine-10.0)
+	Arch       string // "win64" or "win32" (auto-detected if empty)
+	DryRun     bool
+}
+
+type CaptureRegistryResult struct {
+	SystemFragment string
+	UserFragment   string
+	KeysCaptured   int
+	ValuesCaptured int
+}
+
+// CaptureRegistry extracts non-default registry state from an existing prefix into
+// Support/Prefixes/Registries/<prefix>/{System,User}.reg so imported prefixes
+// can be rebuilt safely without losing untracked state.
+func CaptureRegistry(cfh internal.CellarFH, opts CaptureRegistryOptions) (CaptureRegistryResult, error) {
+	var res CaptureRegistryResult
+
+	if opts.PrefixName == "" {
+		opts.PrefixName = filepath.Base(opts.PrefixDir)
+	}
+	if opts.Arch == "" {
+		opts.Arch = internal.DetectWineArch(opts.PrefixDir)
+	}
+
+	sysBase, usrBase, cleanup, err := resolveOrBuildBaseline(cfh, opts)
+	if err != nil {
+		return res, err
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+
+	fragDir := filepath.Join(cfh.SupportPrefixesRegistries, opts.PrefixName)
+	if !opts.DryRun {
+		if err := os.MkdirAll(fragDir, 0o755); err != nil {
+			return res, err
+		}
+	}
+
+	hives := []struct {
+		liveName string
+		basePath string
+		outName  string
+		written  *string
+	}{
+		{"system.reg", sysBase, "System.reg", &res.SystemFragment},
+		{"user.reg", usrBase, "User.reg", &res.UserFragment},
+	}
+
+	for _, h := range hives {
+		livePath := filepath.Join(opts.PrefixDir, h.liveName)
+		if !internal.FileExists(livePath) {
+			continue
+		}
+
+		live, err := registry.ParseFile(livePath)
+		if err != nil {
+			return res, fmt.Errorf("parse %s: %w", livePath, err)
+		}
+
+		base := registry.New()
+		if h.basePath != "" && internal.FileExists(h.basePath) {
+			if parsed, err := registry.ParseFile(h.basePath); err == nil {
+				base = parsed
+			}
+		}
+
+		frag := registry.New()
+		frag.Arch = live.Arch
+		if frag.Arch == "" {
+			frag.Arch = base.Arch
+		}
+
+		stats := registry.Absorb(base, live, frag, registry.DefaultIgnores)
+		keys := stats.KeysAdded + stats.KeysRemoved
+		if keys == 0 && stats.Values == 0 {
+			continue
+		}
+
+		outPath := filepath.Join(fragDir, h.outName)
+		if opts.DryRun {
+			fmt.Fprintf(os.Stderr, "+ write %s (+%d keys, %d values)\n", outPath, keys, stats.Values)
+		} else {
+			if err := os.WriteFile(outPath, []byte(frag.Dump()), 0o644); err != nil {
+				return res, err
+			}
+		}
+
+		*h.written = outPath
+		res.KeysCaptured += keys
+		res.ValuesCaptured += stats.Values
+	}
+
+	return res, nil
+}
+
+// resolveOrBuildBaseline locates an existing clean baseline snapshot or generates
+// a throwaway wineboot prefix using the same runner/arch so default Wine keys
+// are excluded from the captured fragment.
+func resolveOrBuildBaseline(cfh internal.CellarFH, opts CaptureRegistryOptions) (sysBase, usrBase string, cleanup func(), err error) {
+	for _, baseDir := range []string{
+		filepath.Join(cfh.SupportCaches, "Base"),
+		filepath.Join(cfh.Support, "Cache", "Base"),
+	} {
+		s := filepath.Join(baseDir, opts.PrefixName+".system.reg")
+		u := filepath.Join(baseDir, opts.PrefixName+".user.reg")
+		if internal.FileExists(s) && internal.FileExists(u) {
+			return s, u, nil, nil
+		}
+	}
+
+	runnerRel := opts.Runner
+	if runnerRel == "" {
+		runnerRel = internal.GetDefaultWineRuntime(cfh.System)
+	}
+	if runnerRel == "" || opts.DryRun {
+		return "", "", nil, nil
+	}
+
+	wineBin := filepath.Join(internal.ResolvePath(cfh, runnerRel), "bin/wineboot")
+	if !internal.IsExecutable(wineBin) {
+		return "", "", nil, nil
+	}
+
+	tmpDir, err := os.MkdirTemp("", "cellar-baseline-*")
+	if err != nil {
+		return "", "", nil, err
+	}
+	cleanup = func() { _ = os.RemoveAll(tmpDir) }
+
+	cmd := exec.Command(wineBin, "--init")
+	cmd.Env = append(os.Environ(),
+		"WINEPREFIX="+tmpDir,
+		"WINEARCH="+opts.Arch,
+		"WINEDLLOVERRIDES=mscoree,mshtml=",
+		"DISPLAY=",
+	)
+	if out, runErr := cmd.CombinedOutput(); runErr != nil {
+		cleanup()
+		return "", "", nil, fmt.Errorf("wineboot baseline failed: %w: %s", runErr, string(out))
+	}
+
+	wineserver := filepath.Join(internal.ResolvePath(cfh, runnerRel), "bin/wineserver")
+	if internal.IsExecutable(wineserver) {
+		ws := exec.Command(wineserver, "-w")
+		ws.Env = append(os.Environ(), "WINEPREFIX="+tmpDir)
+		_ = ws.Run()
+	}
+
+	return filepath.Join(tmpDir, "system.reg"), filepath.Join(tmpDir, "user.reg"), cleanup, nil
+}

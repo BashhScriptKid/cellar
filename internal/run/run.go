@@ -85,9 +85,8 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	runDir := filepath.Join(runtimeDir, "cellar")
 	sessDir := filepath.Join(runDir, m.Prefix, sessionKey)
 	lockPath := filepath.Join(runDir, fmt.Sprintf("%s.%s.lock", m.Prefix, sessionKey))
-	baseDir := filepath.Join(cfh.Support, "Cache/Base")
-	baseSys := filepath.Join(baseDir, m.Prefix+".system.reg")
-	baseUsr := filepath.Join(baseDir, m.Prefix+".user.reg")
+	baseSys := cfh.CoreHive(m.Prefix, "system")
+	baseUsr := cfh.CoreHive(m.Prefix, "user")
 	fragDir := filepath.Join(cfh.SupportApplications, "Registries", sessionKey)
 
 	ramSize := os.Getenv("CELLAR_SESSION_RAM")
@@ -124,9 +123,6 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	}
 
 	if err := os.MkdirAll(filepath.Join(runDir, m.Prefix), 0o755); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(baseDir, 0o755); err != nil {
 		return err
 	}
 

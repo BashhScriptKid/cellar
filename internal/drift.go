@@ -35,7 +35,7 @@ func (d DriftReport) IsPet() bool {
 func (d DriftReport) Reasons() []string {
 	var reasons []string
 	if !d.HasBaseline {
-		reasons = append(reasons, "no baseline snapshot (compose has not run here)")
+		reasons = append(reasons, "no core hives for this prefix (compose has not run here, or ran before Support/Prefixes/Core)")
 	}
 	if !d.HasFragments {
 		// compose --rebuild re-runs wineboot and seeds fragments; it does not
@@ -79,8 +79,8 @@ func InspectDrift(cfh CellarFH, m Manifest, prefixDir string) DriftReport {
 		}
 	}
 
-	sysBase := resolveBaselineHive(cfh, prefixName, "system.reg")
-	usrBase := resolveBaselineHive(cfh, prefixName, "user.reg")
+	sysBase := resolveBaselineHive(cfh, prefixName, "system")
+	usrBase := resolveBaselineHive(cfh, prefixName, "user")
 	if sysBase == "" || usrBase == "" {
 		report.UnlinkedAppData = scanUnlinkedAppData(prefixDir)
 		return report
@@ -98,7 +98,7 @@ func InspectDrift(cfh CellarFH, m Manifest, prefixDir string) DriftReport {
 }
 
 func resolveBaselineHive(cfh CellarFH, prefixName, hiveName string) string {
-	p := filepath.Join(cfh.CacheBaseDir(), prefixName+"."+hiveName)
+	p := cfh.CoreHive(prefixName, hiveName)
 	if FileExists(p) {
 		return p
 	}

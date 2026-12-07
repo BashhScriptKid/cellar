@@ -18,6 +18,9 @@ type Layout struct {
 	System                        string
 	Applications                  string
 	Support                       string
+	SupportPrefixes               string
+	SupportPrefixesRegistries     string
+	SupportPrefixesCore           string
 	SupportApplications           string
 	SupportApplicationsInternal   string
 	SupportApplicationsPrivate    string
@@ -34,7 +37,6 @@ func NewLayout(root string) Layout {
 
 	prefixes := filepath.Join(root, "Prefixes")
 	support := filepath.Join(root, "Support")
-	supportApps := filepath.Join(support, "Applications")
 
 	return Layout{
 		Root:                          root,
@@ -44,11 +46,14 @@ func NewLayout(root string) Layout {
 		System:                        filepath.Join(root, "System"),
 		Applications:                  filepath.Join(root, "Applications"),
 		Support:                       support,
-		SupportApplications:           supportApps,
-		SupportApplicationsInternal:   filepath.Join(supportApps, "Internal"),
-		SupportApplicationsPrivate:    filepath.Join(supportApps, "Private"),
-		SupportApplicationsPublic:     filepath.Join(supportApps, "Public"),
-		SupportApplicationsRegistries: filepath.Join(supportApps, "Registries"),
+		SupportPrefixes:               filepath.Join(support, "Prefixes"),
+		SupportPrefixesRegistries:     filepath.Join(support, "Prefixes", "Registries"),
+		SupportPrefixesCore:           filepath.Join(support, "Prefixes", "Core"),
+		SupportApplications:           filepath.Join(support, "Applications"),
+		SupportApplicationsInternal:   filepath.Join(support, "Applications", "Internal"),
+		SupportApplicationsPrivate:    filepath.Join(support, "Applications", "Private"),
+		SupportApplicationsPublic:     filepath.Join(support, "Applications", "Public"),
+		SupportApplicationsRegistries: filepath.Join(support, "Applications", "Registries"),
 		SupportCaches:                 filepath.Join(support, "Cache"),
 		Backup:                        filepath.Join(support, "Backup"),
 		User:                          filepath.Join(root, "User"),
@@ -75,6 +80,28 @@ func (l Layout) RegistryDir(appName string) string {
 	return filepath.Join(l.SupportApplicationsRegistries, appName)
 }
 
+// CoreDir holds the hives a prefix had when compose last created it: the state
+// underneath whatever use has added since. It is a reference for diffs, not a
+// backup — restoring it drops everything folded into fragments.
+func (l Layout) CoreDir(prefixName string) string {
+	return filepath.Join(l.SupportPrefixesCore, prefixName)
+}
+
+// CoreHive resolves one core hive. Pools composed before Core existed keep theirs
+// in Cache/Base, so reads fall back there; writes always go to CoreDir.
+func (l Layout) CoreHive(prefixName, hive string) string {
+	modern := filepath.Join(l.CoreDir(prefixName), hive+".reg")
+	if FileExists(modern) {
+		return modern
+	}
+	legacy := filepath.Join(l.SupportCaches, "Base", prefixName+"."+hive+".reg")
+	if FileExists(legacy) {
+		return legacy
+	}
+	return modern
+}
+
+// CacheBaseDir is the legacy location of the core hives.
 func (l Layout) CacheBaseDir() string {
 	return filepath.Join(l.SupportCaches, "Base")
 }

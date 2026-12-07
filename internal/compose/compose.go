@@ -158,7 +158,7 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	if err := seedRegistries(cfh, prefix, m, opts.DryRun); err != nil {
 		return err
 	}
-	if err := setupBaselineAndTemp(cfh, prefix, userDir, m.Prefix, opts.DryRun); err != nil {
+	if err := setupCoreAndTemp(cfh, prefix, userDir, m.Prefix, created, opts.DryRun); err != nil {
 		return err
 	}
 
@@ -321,26 +321,37 @@ func mergeFragmentInProcess(fragPath, targetPath, rootSpec string) error {
 	return os.WriteFile(targetPath, []byte(merged.Dump()), 0o644)
 }
 
-func setupBaselineAndTemp(cfh internal.CellarFH, prefix, userDir, prefixName string, dryRun bool) error {
-	baseDir := filepath.Join(cfh.Support, "Cache/Base")
+// setupCoreAndTemp snapshots the core hives and points Temp at the pool.
+//
+// The core is only written when compose created the prefix, because it is the
+// state *before* any use: refreshing a populated prefix and calling the result
+// "what compose produced" is how a drifted prefix came to look clean, and why
+// the fold and the drift check had nothing honest to compare against.
+func setupCoreAndTemp(cfh internal.CellarFH, prefix, userDir, prefixName string, created, dryRun bool) error {
+	coreDir := cfh.CoreDir(prefixName)
 	tempDir := filepath.Join(cfh.Support, "Cache/Temp", prefixName)
 	winTemp := filepath.Join(prefix, "drive_c/windows/temp")
 	userTemp := filepath.Join(userDir, "AppData/Local/Temp")
 
-	if err := internal.EnsureDir(baseDir, dryRun); err != nil {
-		return err
+	if created {
+		if err := internal.EnsureDir(coreDir, dryRun); err != nil {
+			return err
+		}
+		for _, hive := range []string{"system", "user"} {
+			src := filepath.Join(prefix, hive+".reg")
+			dst := filepath.Join(coreDir, hive+".reg")
+			if err := internal.CopyFileOverwrite(src, dst, dryRun); err != nil {
+				return err
+			}
+		}
+	} else {
+		fmt.Fprintf(os.Stderr, "compose: core kept as is: %s\n", coreDir)
 	}
+
 	if err := internal.EnsureDir(filepath.Join(tempDir, "windows-temp"), dryRun); err != nil {
 		return err
 	}
 	if err := internal.EnsureDir(filepath.Join(tempDir, "user-temp"), dryRun); err != nil {
-		return err
-	}
-
-	if err := internal.CopyFileOverwrite(filepath.Join(prefix, "system.reg"), filepath.Join(baseDir, prefixName+".system.reg"), dryRun); err != nil {
-		return err
-	}
-	if err := internal.CopyFileOverwrite(filepath.Join(prefix, "user.reg"), filepath.Join(baseDir, prefixName+".user.reg"), dryRun); err != nil {
 		return err
 	}
 
