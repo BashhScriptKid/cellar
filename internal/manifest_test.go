@@ -184,3 +184,56 @@ func TestNewManifestDefaults(t *testing.T) {
 		t.Errorf("bridges = %+v", m.Bridges)
 	}
 }
+
+// A mount alias becomes a path inside the pool; a drive letter may only point at
+// pool paths, so a host path has to be declared as a mount first.
+func TestManifestValidatesMountsAndDOSDevices(t *testing.T) {
+	good := Manifest{
+		Runner:    "System/Wine/x",
+		AppDrive:  "d",
+		UnixDrive: "x",
+		Mounts:    map[string]string{"games": "/mnt/games"},
+		DOSDevices: map[string]string{
+			"e": "Support/Prefixes/Mounts/p/e",
+		},
+	}
+	if err := good.Validate(); err != nil {
+		t.Fatalf("valid manifest rejected: %v", err)
+	}
+
+	cases := map[string]Manifest{
+		"relative mount": {
+			Runner: "r", AppDrive: "d", UnixDrive: "x",
+			Mounts: map[string]string{"games": "mnt/games"},
+		},
+		"bad mount alias": {
+			Runner: "r", AppDrive: "d", UnixDrive: "x",
+			Mounts: map[string]string{"../etc": "/etc"},
+		},
+		"host path as a drive": {
+			Runner: "r", AppDrive: "d", UnixDrive: "x",
+			DOSDevices: map[string]string{"e": "/mnt/games"},
+		},
+		"wine drive letter": {
+			Runner: "r", AppDrive: "d", UnixDrive: "x",
+			DOSDevices: map[string]string{"c": "Support/x"},
+		},
+		"collides with app_drive": {
+			Runner: "r", AppDrive: "d", UnixDrive: "x",
+			DOSDevices: map[string]string{"d": "Support/x"},
+		},
+		"escapes the pool": {
+			Runner: "r", AppDrive: "d", UnixDrive: "x",
+			DOSDevices: map[string]string{"e": "../outside"},
+		},
+		"not a drive": {
+			Runner: "r", AppDrive: "d", UnixDrive: "x",
+			DOSDevices: map[string]string{"wibble": "Support/x"},
+		},
+	}
+	for name, m := range cases {
+		if err := m.Validate(); err == nil {
+			t.Errorf("%s: accepted, want an error", name)
+		}
+	}
+}

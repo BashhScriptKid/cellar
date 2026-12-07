@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -26,8 +27,16 @@ type Manifest struct {
 	UnixDrive string            `toml:"unix_drive,omitempty"`
 	Fonts     []string          `toml:"fonts,omitempty"`
 	Bridges   map[string]string `toml:"bridges,omitempty"`
-	Apps      []ManifestApp     `toml:"apps,omitempty"`
-	AppData   []ManifestAppData `toml:"appdata,omitempty"`
+	// Mounts binds a host path into the pool for this prefix only: the alias
+	// appears at Support/Prefixes/Mounts/<prefix>/<alias>, and run binds the host
+	// path there, so a drive letter can point at something inside the pool.
+	Mounts map[string]string `toml:"mounts,omitempty"`
+	// DOSDevices maps a drive letter or device name to a pool path, e.g.
+	// d = "Support/Prefixes/Mounts/games/games". c: and z: are Wine's, and the
+	// letters used by app_drive and unix_drive are refused.
+	DOSDevices map[string]string `toml:"dosdevices,omitempty"`
+	Apps       []ManifestApp     `toml:"apps,omitempty"`
+	AppData    []ManifestAppData `toml:"appdata,omitempty"`
 }
 
 type ManifestApp struct {
@@ -93,9 +102,59 @@ func LoadManifest(path string) (Manifest, error) {
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
 		return Manifest{}, fmt.Errorf("manifest %s: unknown keys %v", path, undecoded)
 	}
+	if err := m.Validate(); err != nil {
+		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
+	}
 
 	return m, nil
 }
+
+// Validate checks the keys whose meaning is a position in the pool or the
+// sandbox, where a plausible-looking value would silently point somewhere else.
+func (m Manifest) Validate() error {
+	for alias, target := range m.Mounts {
+		if !mountAlias.MatchString(alias) {
+			return fmt.Errorf("mount alias %q: use letters, digits, - and _ only", alias)
+		}
+		if !filepath.IsAbs(target) {
+			return fmt.Errorf("mount %q: %q is not an absolute host path", alias, target)
+		}
+		if alias == "." || alias == ".." {
+			return fmt.Errorf("mount alias %q is not a name", alias)
+		}
+	}
+
+	reserved := map[string]string{
+		strings.ToLower(m.AppDrive):  "app_drive",
+		strings.ToLower(m.UnixDrive): "unix_drive",
+	}
+	for key, target := range m.DOSDevices {
+		k := strings.ToLower(strings.TrimSuffix(key, ":"))
+		switch {
+		case k == "c" || k == "z":
+			return fmt.Errorf("dosdevices %q: c: and z: belong to Wine", key)
+		case len(k) == 1 && k[0] >= 'a' && k[0] <= 'z':
+		case driveDeviceName.MatchString(k):
+		default:
+			return fmt.Errorf("dosdevices %q: use a single drive letter or com1..com9/lpt1..lpt9", key)
+		}
+		if owner, taken := reserved[k]; taken && owner != "" {
+			return fmt.Errorf("dosdevices %q collides with %s = %q", key, owner, k)
+		}
+		if filepath.IsAbs(target) {
+			return fmt.Errorf("dosdevices %q: %q must be a pool path, not a host path; bind the host path with [mounts] and point the letter at Support/Prefixes/Mounts/<prefix>/<alias>", key, target)
+		}
+		if cleaned := filepath.Clean(target); cleaned != target || strings.HasPrefix(target, "..") {
+			return fmt.Errorf("dosdevices %q: %q is not a clean path inside the pool", key, target)
+		}
+	}
+	return nil
+}
+
+var (
+	mountAlias      = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	driveDeviceName = regexp.MustCompile(`^(com|lpt)[1-9]$`)
+)
 
 func LoadManifestByArg(cfh CellarFH, arg string) (Manifest, error) {
 	path, err := ResolveManifestPath(cfh, arg)

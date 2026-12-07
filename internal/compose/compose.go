@@ -14,6 +14,7 @@ import (
 	"Cellar/internal"
 	"Cellar/internal/registry"
 
+	"Cellar/internal/migrate"
 	"github.com/BurntSushi/toml"
 )
 
@@ -152,6 +153,32 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	// 4. Applications
 	appNames, err := linkApplications(cfh, prefix, m, opts.DryRun)
 	if err != nil {
+		return err
+	}
+
+	// 4b. Host paths this prefix binds, and the drives that point at them
+	if err := linkMounts(cfh, prefix, m, opts.DryRun); err != nil {
+		return err
+	}
+	// The manifest names pool paths so it stays portable; dosdevices are resolved
+	// by Wine relative to the prefix, so they have to be absolute here.
+	devices := make(map[string]string, len(m.DOSDevices))
+	for key, rel := range m.DOSDevices {
+		devices[key] = cfh.ResolvePoolPath(rel)
+	}
+	if err := migrate.ApplyDOSMaps(prefix, devices, opts.DryRun); err != nil {
+		return err
+	}
+
+	// 4c. State an installer left in the prefix: user files, native DLLs, fonts.
+	// Without this an extraction is one-way — pull a font out, rebuild, it is gone.
+	if err := migrate.LinkProfile(cfh, m.Prefix, prefix, opts.DryRun); err != nil {
+		return err
+	}
+	if err := migrate.LinkLibraries(cfh, m.Prefix, prefix, opts.DryRun); err != nil {
+		return err
+	}
+	if err := migrate.LinkFonts(cfh, prefix, opts.DryRun); err != nil {
 		return err
 	}
 
@@ -472,4 +499,37 @@ func wineVersion(wineBin string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// linkMounts gives every [mounts] alias a path inside the pool: a symlink to the
+// host directory, at Support/Prefixes/Mounts/<prefix>/<alias>. Outside a session
+// it resolves straight through; inside one, run binds the host path over it, the
+// same way bridges work. A drive letter can then point at a pool path and stay
+// valid under both.
+func linkMounts(cfh internal.CellarFH, prefix string, m internal.Manifest, dryRun bool) error {
+	if len(m.Mounts) == 0 {
+		return nil
+	}
+	dir := cfh.MountsDir(m.Prefix)
+	if err := internal.EnsureDir(dir, dryRun); err != nil {
+		return err
+	}
+
+	aliases := make([]string, 0, len(m.Mounts))
+	for alias := range m.Mounts {
+		aliases = append(aliases, alias)
+	}
+	slices.Sort(aliases)
+
+	for _, alias := range aliases {
+		target := m.Mounts[alias]
+		if !internal.DirExists(target) {
+			fmt.Fprintf(os.Stderr, "compose: WARN mount %s: %s is not a directory on this host\n", alias, target)
+			continue
+		}
+		if err := linkTarget(target, filepath.Join(dir, alias), dryRun); err != nil {
+			return err
+		}
+	}
+	return nil
 }

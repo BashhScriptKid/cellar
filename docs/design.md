@@ -100,7 +100,10 @@ runtime/prefix hygiene rules below exist at all.
 │   ├── Prefixes/                 prefix-scoped state
 │   │   ├── Registries/<prefix>/  fragments captured for a whole prefix
 │   │   ├── Core/<prefix>/        hives as a fresh compose left them
-│   │   └── Profile/<prefix>/     externalised %USERPROFILE% dirs (planned)
+│   │   ├── Profile/<prefix>/     externalised %USERPROFILE% dirs
+│   │   ├── Libraries/<prefix>/   native DLLs an installer dropped in
+│   │   └── Mounts/<prefix>/      hosts paths this prefix binds, one per alias
+│   ├── Fonts/                    extracted fonts, shared by every prefix
 │   └── Cache/                    everything here must be safe to delete
 │       ├── Temp/<prefix>/        windows/temp and AppData/Local/Temp target
 │       └── Base/<prefix>.*.reg   legacy core location; emptied by migrate-core
@@ -194,7 +197,10 @@ Every entry states what breaks without it:
 | `Prefixes/Registries/<prefix>/{System,User}.reg` | `compose` seeds nothing back, `--rebuild` loses the captured state, `verify` calls the prefix undescribed |
 | `Prefixes/Core/<prefix>/core.toml` | the core's provenance; without it the core is not trusted as a reference and `--rebuild` stays refused. `cellar capture` rebuilds the core and writes it |
 | `Prefixes/Core/<prefix>/{system,user}.reg` | every later fold fails — `absorb` needs the core to compute a delta — and `InspectDrift` cannot measure anything. Only a fresh compose rewrites it: refreshing a populated prefix must not, or the core absorbs the drift it exists to detect. Cores left in `Support/Cache/Base/` are moved out by `cellar migrate-core` (or any compose); reads never fall back, so a stale copy cannot shadow a real core |
-| `Prefixes/Profile/<prefix>/` | the user's `Documents` / `Saved Games` for that prefix; the symlinks inside the prefix dangle and `verify` fails |
+| `Prefixes/Profile/<prefix>/<user>/` | that user's `Documents` / `Saved Games`; the symlinks inside the prefix dangle |
+| `Prefixes/Libraries/<prefix>/` | native DLLs the installer wrote: the prefix falls back to Wine builtins, and the app that needed them breaks |
+| `Prefixes/Mounts/<prefix>/<alias>` | the drive letter that points at it dangles; the host path is still declared in `[mounts]`, so `compose --refresh` recreates it |
+| `Fonts/` | every prefix's custom fonts; `compose --refresh` cannot recreate them |
 | `Cache/Temp/<prefix>/` | nothing; compose recreates it |
 | `Cache/` as a whole | nothing, once baselines move out. That is an invariant to test, not to assume. |
 
@@ -269,6 +275,8 @@ and any tool that speaks TOML can generate, diff or validate one.
 | `app_drive`, `unix_drive` | Drive letters for `Applications/` and `Unix/`. |
 | `home_bind` | Host path bound to `/Windows/User` inside `run`. |
 | `[bridges]` | `alias = "hostpath"`, mounted at `Unix/<alias>`. |
+| `[mounts]` | `alias = "hostpath"`, bound at `Support/Prefixes/Mounts/<prefix>/<alias>` — a bridge scoped to one prefix, so a drive letter can point at something inside the pool. |
+| `[dosdevices]` | `e = "Support/Prefixes/Mounts/<prefix>/<alias>"`: a drive letter or `com1`..`lpt9` naming a **pool** path. `c:` and `z:` are Wine's, and letters used by `app_drive`/`unix_drive` are refused. |
 | `[[apps]]` | `name`, `path`, `exe`, optional `program_files = true`. |
 | `[[appdata]]` | `app`, plus any of `local`, `roaming`, `program_data`. |
 
@@ -277,6 +285,17 @@ Validation rejects unknown keys, a missing `runner`, a bad `arch`, non-boolean
 names containing `|`, tab or newline — the characters a flattened form cannot
 represent. Unknown keys are an error rather than ignored, so a manifest written
 for a newer Cellar fails loudly instead of silently losing a field.
+
+### Drives point inside the pool, not outside it
+
+A `[dosdevices]` entry is a **pool** path, never a host path — validation refuses
+an absolute one and says what to do instead. A host directory is declared once as
+a `[mounts]` entry, which `compose` materialises as
+`Support/Prefixes/Mounts/<prefix>/<alias>` and which `run` binds at that same path
+inside the sandbox. The letter then points at the pool, so it resolves identically
+inside a session, outside one, and after `--rebuild`. Two things this avoids: a
+drive that dangles under `run` because the sandbox only binds what the manifest
+declares, and a manifest that quietly exposes `/` as `d:`.
 
 ## Externalisation: symlink or hardlink, never both by accident
 

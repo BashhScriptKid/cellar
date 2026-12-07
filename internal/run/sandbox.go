@@ -73,6 +73,37 @@ func buildBwrapArgs(cfh internal.CellarFH, m internal.Manifest, prefix, prefixBi
 		args = append(args, "--bind", host, target)
 	}
 
+	// [mounts] are bridges scoped to this prefix: the alias lives in the pool, so
+	// a drive letter can point at it and stay valid inside and outside a session.
+	mountAliases := make([]string, 0, len(m.Mounts))
+	for alias := range m.Mounts {
+		mountAliases = append(mountAliases, alias)
+	}
+	slices.Sort(mountAliases)
+	for _, alias := range mountAliases {
+		host := m.Mounts[alias]
+		if alias == "" || host == "" {
+			continue
+		}
+		target := filepath.Join(cfh.MountsDir(m.Prefix), alias)
+		if !dryRun {
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return nil, fmt.Errorf("create mountpoint %s: %w", target, err)
+			}
+			// The pool path is normally a symlink to host; bwrap mounts over the
+			// link, so replace it with a real directory first.
+			if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
+				if err := os.Remove(target); err != nil {
+					return nil, err
+				}
+			}
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return nil, err
+			}
+		}
+		args = append(args, "--bind", host, target)
+	}
+
 	args = append(args,
 		"--proc", "/proc",
 		"--dev-bind", "/dev", "/dev",

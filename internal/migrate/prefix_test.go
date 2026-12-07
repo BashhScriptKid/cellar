@@ -413,3 +413,52 @@ func TestCaptureRegistryDryRunWritesNothing(t *testing.T) {
 		t.Errorf("dry run wrote something:\n  %s", strings.Join(diffs, "\n  "))
 	}
 }
+
+// Two users in a prefix must not collapse into one profile directory.
+func TestProfileKeepsTheUserInItsPath(t *testing.T) {
+	cfh := mustPool(t)
+	prefix := filepath.Join(cfh.Prefixes, "p")
+	testutil.MakePrefix(t, prefix)
+	for _, u := range []string{"alice", "bob", "default"} {
+		testutil.WriteFile(t, filepath.Join(prefix, "drive_c/users", u, "Documents", "save.txt"), u)
+	}
+
+	res, err := Profile(cfh, ProfileOptions{PrefixName: "p", PrefixDir: prefix})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []string{"alice", "bob"} {
+		dst := filepath.Join(cfh.ProfileDir("p"), u, "Documents", "save.txt")
+		if !internal.FileExists(dst) {
+			t.Errorf("%s: moved to the wrong place, %s is missing (moved: %v)", u, dst, res.Moved)
+		}
+		if target, err := os.Readlink(filepath.Join(prefix, "drive_c/users", u, "Documents")); err != nil || target != filepath.Join(cfh.ProfileDir("p"), u, "Documents") {
+			t.Errorf("%s: Documents -> %q (%v)", u, target, err)
+		}
+	}
+	if internal.FileExists(filepath.Join(cfh.ProfileDir("p"), "default", "Documents")) {
+		t.Error("the default profile was externalized")
+	}
+}
+
+// A directory someone wrote into since the last compose is left alone, not fatal.
+func TestLinkProfileWarnsInsteadOfFailing(t *testing.T) {
+	cfh := mustPool(t)
+	prefix := filepath.Join(cfh.Prefixes, "p")
+	testutil.MakePrefix(t, prefix)
+	testutil.WriteFile(t, filepath.Join(cfh.ProfileDir("p"), "alice", "Documents", "pool.txt"), "pool")
+	// a real, non-empty Documents in the prefix: refresh must not die here
+	testutil.WriteFile(t, filepath.Join(prefix, "drive_c/users/alice/Documents/live.txt"), "live")
+
+	out := testutil.CaptureStderr(t, func() {
+		if err := LinkProfile(cfh, "p", prefix, false); err != nil {
+			t.Errorf("refresh failed on a live directory: %v", err)
+		}
+	})
+	if !strings.Contains(out, "not empty") {
+		t.Errorf("the live directory was not reported:\n%s", out)
+	}
+	if !internal.FileExists(filepath.Join(prefix, "drive_c/users/alice/Documents/live.txt")) {
+		t.Error("the live file was destroyed")
+	}
+}

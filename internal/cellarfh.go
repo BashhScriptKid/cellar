@@ -21,6 +21,10 @@ type Layout struct {
 	SupportPrefixes               string
 	SupportPrefixesRegistries     string
 	SupportPrefixesCore           string
+	SupportPrefixesProfile        string
+	SupportPrefixesLibraries      string
+	SupportPrefixesMounts         string
+	SupportFonts                  string
 	SupportApplications           string
 	SupportApplicationsInternal   string
 	SupportApplicationsPrivate    string
@@ -49,6 +53,10 @@ func NewLayout(root string) Layout {
 		SupportPrefixes:               filepath.Join(support, "Prefixes"),
 		SupportPrefixesRegistries:     filepath.Join(support, "Prefixes", "Registries"),
 		SupportPrefixesCore:           filepath.Join(support, "Prefixes", "Core"),
+		SupportPrefixesProfile:        filepath.Join(support, "Prefixes", "Profile"),
+		SupportPrefixesLibraries:      filepath.Join(support, "Prefixes", "Libraries"),
+		SupportPrefixesMounts:         filepath.Join(support, "Prefixes", "Mounts"),
+		SupportFonts:                  filepath.Join(support, "Fonts"),
 		SupportApplications:           filepath.Join(support, "Applications"),
 		SupportApplicationsInternal:   filepath.Join(support, "Applications", "Internal"),
 		SupportApplicationsPrivate:    filepath.Join(support, "Applications", "Private"),
@@ -78,6 +86,22 @@ func (l Layout) ManifestFile(name string) string {
 
 func (l Layout) RegistryDir(appName string) string {
 	return filepath.Join(l.SupportApplicationsRegistries, appName)
+}
+
+// ProfileDir holds the %USERPROFILE% directories a prefix keeps across rebuilds.
+func (l Layout) ProfileDir(prefixName string) string {
+	return filepath.Join(l.SupportPrefixesProfile, prefixName)
+}
+
+// LibrariesDir holds native DLLs an installer dropped into the prefix's system
+// directories: state a rebuild cannot recreate.
+func (l Layout) LibrariesDir(prefixName string) string {
+	return filepath.Join(l.SupportPrefixesLibraries, prefixName)
+}
+
+// MountsDir holds the host paths this prefix has bound, one symlink per alias.
+func (l Layout) MountsDir(prefixName string) string {
+	return filepath.Join(l.SupportPrefixesMounts, prefixName)
 }
 
 // CoreDir holds the hives a prefix had when compose last created it: the state

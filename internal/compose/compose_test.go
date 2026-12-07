@@ -10,6 +10,8 @@ import (
 
 	"Cellar/internal/testutil"
 	"time"
+
+	"Cellar/internal/migrate"
 )
 
 func TestEnsureDirAndLinkTarget(t *testing.T) {
@@ -395,5 +397,55 @@ func TestComposeSeedsAPrefixFragment(t *testing.T) {
 	}
 	if got := testutil.ReadFile(t, filepath.Join(prefix, "user.reg")); !strings.Contains(got, "licence") {
 		t.Error("re-seeding dropped the value")
+	}
+}
+
+// A mount is a symlink in the pool, so a drive letter pointing at it is valid
+// outside a session too.
+func TestComposeLinksMounts(t *testing.T) {
+	cfh := mustPool(t)
+	prefix := filepath.Join(cfh.Prefixes, "m")
+	testutil.MakePrefix(t, prefix)
+	host := t.TempDir()
+
+	m := internal.NewManifest(cfh, "m", "System/Wine/x")
+	m.Mounts = map[string]string{"games": host}
+
+	if err := linkMounts(cfh, prefix, m, false); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(cfh.MountsDir("m"), "games")
+	target, err := os.Readlink(link)
+	if err != nil {
+		t.Fatalf("mount not linked: %v", err)
+	}
+	if target != host {
+		t.Errorf("mount points at %q, want %q", target, host)
+	}
+}
+
+// A dosdevice is recreated from the manifest, and never clobbers c:/z:.
+func TestComposeAppliesDOSDevices(t *testing.T) {
+	cfh := mustPool(t)
+	prefix := filepath.Join(cfh.Prefixes, "d")
+	testutil.MakePrefix(t, prefix)
+
+	target := filepath.Join(cfh.MountsDir("d"), "games")
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate.ApplyDOSMaps(prefix, map[string]string{"e": target, "c": "/tmp/nope"}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := os.Readlink(filepath.Join(prefix, "dosdevices", "e:"))
+	if err != nil {
+		t.Fatalf("dosdevice e: not created: %v", err)
+	}
+	if got != target {
+		t.Errorf("e: -> %q, want %q", got, target)
+	}
+	if internal.FileExists(filepath.Join(prefix, "dosdevices", "c:")) {
+		t.Error("c: was overwritten")
 	}
 }
