@@ -144,6 +144,34 @@ A path earns a place under `Prefixes/` only if **all three** hold:
    the user (`User/`). State that is really per-app or per-user does not become
    prefix state by being convenient.
 
+### When a directory is the declaration
+
+The same question applies to the manifest, and the answer is to add a *field* only
+when the pool cannot already say the same thing. A field is bookkeeping a person
+has to maintain; a directory that exists is self-describing. So the test for a
+manifest key is:
+
+1. **It changes what a command does**, not what a person would like noted.
+2. **It cannot be derived from the pool.** Anything readable from the filesystem
+   belongs in the filesystem, because a declaration that disagrees with reality is
+   the drift this design exists to remove. This is the same reason attribution is
+   structural (§ registry fragments) rather than an allowlist in a config file.
+3. **It varies per prefix or per app.** A value every manifest would set to the
+   same thing is a default, an environment variable, or a convention — not a key.
+
+Worked example, preserving `Documents` across `--rebuild`: **no manifest field.**
+The rule is `Support/Prefixes/Profile/<prefix>/<name>` is linked into the prefix's
+user profile as `<name>`. The presence of the directory *is* the declaration, so
+`compose` reconciles it in both directions with no list to keep in sync: a
+directory someone created is linked on the next compose, and one they deleted
+stops being linked. `preserve = ["Documents"]` would have been a second copy of
+the same fact, and the copy would drift.
+
+The escape hatch is `[env]`, because intent that has no on-disk footprint cannot
+be derived from anything: `DXVK_HUD = "fps"` has to be written down somewhere.
+Keep it small, validated, and the last resort — not a place to restate what
+`compose` already computes from components.
+
 The rule exists to stop `Prefixes/` becoming a drawer, so every entry states what
 breaks without it:
 
@@ -166,8 +194,10 @@ Considered and **not** adopted under `Prefixes/`:
 - **`Overrides/<prefix>/`** — drop-ins such as `dxvk.conf`. Fails test 2 today:
   no code reads them, and DXVK looks beside the executable or at
   `DXVK_CONFIG_FILE`, so a game's conf already has a durable home next to its
-  payload in `Applications/<app>/`. Prefix-wide knobs need the manifest to name
-  them (an `[env]` table that `run` exports) before they need a directory.
+  payload in `Applications/<app>/`. Prefix-wide knobs need `run` to export them
+  before they need a directory, and the smallest form is an `[env]` table — the
+  one manifest key that passes "cannot be derived" above, because intent with no
+  on-disk footprint has to be written down.
 - **`Logs/<prefix>/`** — fails tests 1 and 2, and is the fastest-growing thing
   that could land in the one bucket labelled "never delete this". Sessions run on
   tmpfs and deliberately leave nothing behind. If logs are wanted, they are cache:
