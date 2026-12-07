@@ -1,0 +1,383 @@
+# Cellar — design notes
+
+Why the tool is shaped this way. The README says what Cellar does; this says what
+it refuses to do, and what it learned the hard way. It describes the design the
+Go implementation in this repository realises, derived from a working reference
+pool of three prefixes and a shell prototype.
+
+## The trap
+
+One `~/.wine` shared by everything. It is not laziness — keeping several prefixes
+is miserable: each one is a fresh installer run, each one duplicates its
+libraries, and none of them can be rebuilt. So people keep one, and after a year
+it has been through twelve installers and something in it is broken with no way
+back except starting over, which costs every application at once.
+
+Cellar's claim is that several thin, stateless containers are **cheaper and
+calmer** than one fat one. Everything below follows from that one stance:
+
+> **A prefix is a build product.** Nothing durable lives only inside
+> `Prefixes/<name>`. Deleting one must cost nothing but time.
+
+The test applied to every proposed change, including features that look
+obviously useful:
+
+> Does it lower the cost of *not* using one big prefix? A feature that only
+> helps the pool while adding bookkeeping fails that test.
+
+## Goals and non-goals
+
+Goals:
+
+- **Prefixes are stateless.** A prefix is a projection: read-only lower layer,
+  throwaway session upper, reconstructed from its manifest.
+- **App state is portable.** An app's registry footprint travels with it in
+  `Support/Applications/Registries/<app>/`, so a rebuild, a new prefix, or a
+  second prefix finds its licence, preferences and associations intact.
+- **Several prefixes must be no more miserable than one.** One command to
+  create, one to launch, one to see what lives where.
+- **No storage compromise.** Payloads shared by symlink, immutable libraries
+  deduped by hardlink, mutable state never shared by inode.
+- **The monolith stays possible but must not be the convenient default.**
+- **Reinstalling an app into the pool's shape is acceptable**, and preferred
+  over carrying legacy per-prefix state.
+
+Non-goals, stated plainly because it is tempting to assume otherwise:
+
+- **Not a security boundary.** `run` is a filesystem sandbox. Network, GPU,
+  audio and devices pass through.
+- **Not hardened against a hostile manifest.** Manifests are trusted.
+- **Isolation is epiphenomenal.** Prefixes do not see each other because of
+  where they live and what a session mounts, not because anything enforces it.
+
+## CFH — the Cellar File Hierarchy
+
+Immutable system layer, shared payload layer, per-user state layer, disposable
+container layer. The name is deliberate: *Hierarchy*, not *Standard*. CFH
+describes this pool. It is not a specification, claims no standardisation, and
+has no affiliation with FHS, macOS or GNUstep.
+
+Where it matches them it converged on the same shape independently — all of them
+answer the same question, *what happens when containers multiply but their
+payloads should not?*, asked here of `WINEPREFIX` instead of an application
+bundle:
+
+| Idea | macOS | GNUstep | Cellar |
+| --- | --- | --- | --- |
+| Immutable, versioned system layer | `/System/Library` | `GNUstep/System` | `System/` |
+| Shared payload, one copy per machine | `/Applications/*.app` | `GNUstep/Local` | `Applications/` |
+| Per-user state outside the container | `~/Library/{Preferences,Application Support}` | `~/GNUstep/Library` | `Support/Applications/{Internal,Private,Public}` |
+| The disposable container | the `.app` bundle shell | the `.app` bundle shell | `Prefixes/<name>` |
+| Replace without losing state | delete and reinstall the `.app` | same | `compose --rebuild` |
+
+The transferable insight is the one `WINEPREFIX` violates: a container should
+hold *only* ephemeral runtime state, because everything durable — binaries, user
+data, per-app configuration — belongs in a layer that outlives it. A bundle is
+replaceable precisely because it is not where your preferences live.
+
+Where the analogy stops: an `.app` is signed and sealed as one unit, so its
+payload cannot drift. A prefix has no such guarantee, which is why the
+runtime/prefix hygiene rules below exist at all.
+
+## Filesystem model
+
+```text
+/Windows
+├── Applications/                 rw, pool-level app payloads
+├── Prefixes/                     disposable WINEPREFIXes
+│   └── .manifests/<name>.toml    what each prefix is made of
+├── System/                       versioned components, read-only inside run
+│   ├── Wine/<version>/
+│   ├── DXVK/ VKD3D/ D3DX9/ Fonts/
+│   ├── Mono/ Gecko/ Dotnet/ Winetricks/
+│   └── Visual CXX/{x64,x86}      MS VC++/CRT, sha256 MANIFEST
+├── Support/                      persistent data
+│   ├── Applications/
+│   │   ├── Internal/             Local      (machine-local app data)
+│   │   ├── Private/              Roaming    (per-user app data)
+│   │   ├── Public/               ProgramData
+│   │   └── Registries/<app>/     System.reg, User.reg
+│   └── Cache/
+│       ├── Temp/<prefix>/        windows/temp and AppData/Local/Temp target
+│       └── Base/<prefix>.*.reg   compose output, the fold baseline
+├── Unix/                         host directories exposed to Windows apps
+└── User/                         the single home a sandboxed app sees
+```
+
+Invariants:
+
+- `Prefixes/<name>` holds only ephemeral Wine state plus links/installs from the
+  pool. Deleting it must not lose persistent data.
+- `System` is read-only inside `run`. Components are either symlinked into the
+  prefix (DLL/font sets) or installed into it (MSIs, winetricks).
+- `Support/Applications/{Internal,Private,Public}` is mutable user data: it must
+  never be hardlink-deduped.
+- `Support/Applications/Registries/` is part of the pool's source of truth. Never
+  symlinked into a prefix, never deduped.
+- `Support/Cache/` is runtime state: fold baselines and `Temp`. Never shared by
+  inode, never referenced from a manifest as payload.
+- `User/` must be a real directory. `bwrap` refuses to mount over a symlink
+  destination.
+- Hardlinks only work within one filesystem. A pool on the root ext-family
+  filesystem and a home on btrfs means moves between them are copies — cheap
+  enough to be worth not papering over.
+
+**No `~/.wine`, no bare `wine`.** The path guard at `~/.local/bin/wine` resolves
+`WINEPREFIX` with `realpath`, blocks a call with no prefix (which would spawn
+`~/.wine`), and blocks access to `Prefixes/` unless `CELLAR_ACTIVE=1`, which
+`run` and `compose` export. The monolith default is therefore unreachable by
+accident. The guard cannot cover an absolute-path call to
+`<runner>/bin/wine`; that is how a stray `~/.wine` reappeared during testing, and
+why `verify` warns or fails on one.
+
+## Manifests are data
+
+A manifest is TOML, not a script. Nothing is executed to read it, so `verify` and
+`status` really are read-only, a typo is a parse error rather than a side effect,
+and any tool that speaks TOML can generate, diff or validate one.
+
+| Key | Meaning |
+| --- | --- |
+| `prefix` | Prefix directory name; defaults to the manifest name. |
+| `runner` | Wine runner, relative to the pool root or absolute. **Required.** |
+| `arch` | `win32` or `win64`. |
+| `launcher` | Optional external launcher; `run` delegates to it when set. |
+| `dxvk`, `vkd3d`, `vcxx` | Component dirs containing `{x64,x86}/*.dll`. |
+| `fonts` | Component dirs containing `*.ttf`/`*.otf`. |
+| `mono`, `gecko`, `dotnet` | Install-type components: MSIs, or a dir with `winetricks.verb`. |
+| `app_drive`, `unix_drive` | Drive letters for `Applications/` and `Unix/`. |
+| `home_bind` | Host path bound to `/Windows/User` inside `run`. |
+| `[bridges]` | `alias = "hostpath"`, mounted at `Unix/<alias>`. |
+| `[[apps]]` | `name`, `path`, `exe`, optional `program_files = true`. |
+| `[[appdata]]` | `app`, plus any of `local`, `roaming`, `program_data`. |
+
+Validation rejects unknown keys, a missing `runner`, a bad `arch`, non-boolean
+`program_files`, absolute or `..`-bearing AppData paths, non-absolute bridges, and
+names containing `|`, tab or newline — the characters a flattened form cannot
+represent. Unknown keys are an error rather than ignored, so a manifest written
+for a newer Cellar fails loudly instead of silently losing a field.
+
+## Externalisation: symlink or hardlink, never both by accident
+
+Two different mechanisms, used for two different things:
+
+1. **Move out + symlink** for app binaries and AppData — path-preserving
+   redirection. `C:\Program Files\<app>` stays valid, so registry paths hold.
+2. **Hardlinks** for immutable library files — no symlinks, every path stays a
+   real file.
+
+The split is the same one macOS makes when it shares frameworks once and relies
+on copy-on-write clones for duplication, and that GNUstep makes with shared
+libraries plus per-user `Defaults`. Cellar uses symlinks for the shared-but-
+mutable and hardlinks for the immutable, because ext-family filesystems have no
+`clonefile`: "same inode, many paths" is the only dedupe primitive available.
+
+Hardlink semantics that must be understood to use `sync` responsibly:
+
+- A hardlink shares the inode. An installer that writes **in place** changes
+  every linked prefix.
+- An installer that **replaces** the file (write temp + rename) leaves the other
+  links on the old content. This is the usual behaviour.
+- Residual risk: patchers and self-updaters that write in place. Re-run `sync`
+  after an update to re-dedupe paths that still match.
+
+## Application registry fragments
+
+One directory per app, and the only place that app's registry state lives between
+sessions:
+
+```text
+Support/Applications/Registries/<app>/
+├── System.reg     HKLM, relative to REGISTRY\Machine
+└── User.reg       HKCU, relative to REGISTRY\User\<SID>
+```
+
+Two files because a Wine `.reg` is scope-fixed: no single file can hold both
+hives. The job is **state portability and lossless rebuilds** — most native
+Windows apps keep licences, preferences, associations and COM registration in
+`HKCU`/`HKLM`, and without fragments that state would be wiped by
+`compose --rebuild` and trapped inside one prefix.
+
+**Attribution is structural, not declared.** There are no ownership allowlists:
+no `roots` file, no registry-scope field in the manifest, no `unclaimed.reg`
+bucket. `run <prefix> <app>` opens one overlay session per *(prefix, app)* pair,
+so when that session's `wineserver` exits, the delta between its upper layer and
+the compose baseline *is* that app's state — by construction, because nothing
+else ran in it.
+
+**Filtering** drops only what Wine regenerates on every boot: `Volatile
+Environment`, `Environment`, `Control Panel`, `Keyboard Layout`, `Software\Wine`,
+host device enumerations, shell folders, host font lists. Measured: a boot that
+touches 22 keys yields 16 ignored and 0 folded for a session that changed
+nothing; a session that writes one value folds exactly one key.
+
+**Merging is additive.** The delta is merged into the existing fragment; a key
+re-added later updates only the values it carries. Replacing would silently drop
+earlier state — that was a real bug in the first implementation, where a second
+session wiped the first session's licence value.
+
+Rules:
+
+- Seeding happens in `compose`, for every app named in `[[apps]]` or
+  `[[appdata]]`.
+- `flock` per *(prefix, app)*: an app cannot race itself; different apps may run
+  concurrently against one prefix.
+- A crashed session leaves nothing to clean up: the upper layer lives on tmpfs
+  and dies with its mount namespace. Uncommitted state is lost, deliberately.
+- `sync` never touches `Registries/` or `Cache/`.
+
+## Deduplication
+
+`sync` groups files by device and size, hashes the candidates, then links
+duplicates to a canonical inode. Only library-ish extensions and files above
+`--min-size` (default 4 KiB) are considered. Default trees are `System`,
+`Applications` and each prefix's `system32`/`syswow64`; `.NET`, `winsxs`, `Fonts`
+and the rest of `windows/` are opt-in because they are the trees most likely to
+be rewritten. Re-running a clean pool reports 0 groups.
+
+**Exclusions matter more than the dedupe rule.** The extension-and-size
+heuristic cannot tell an immutable library from a bootstrap source, and the
+runtime is a bootstrap source.
+
+### The incident this design is built around
+
+Dedupe had linked `System/Wine/<version>/lib/wine/x86_64-windows/*.dll` into two
+prefixes' `system32` (`nlink=3`). A launcher then started one of those prefixes
+with a *different* Wine, whose `wine.inf` bootstrap refreshed `system32` in
+place. 549 modules were written through the hardlinks, so the runtime ended up
+holding another version's PE modules against its own `ntdll.so`. Every process
+died in the loader before loading a single module — including `wine reg`, which
+is why registry edits had to be done offline. Repair meant re-extracting the
+runtime tree with the links broken.
+
+Two changes came out of it, and both are pinned by tests:
+
+1. **`sync` prunes `*/lib/wine`, `*/lib32/wine`, `*/lib64/wine`.** Those files
+   are what Wine copies builtins from when it boots a prefix, so linking them
+   into a prefix turns any later wine run into a rewrite of the runtime.
+2. **A session cannot write through a hardlink at all** — copy-up means a write
+   to a lower-layer file creates a new inode in the session's upper layer. The
+   coupling that made the incident destructive is structurally gone, not just
+   avoided by configuration.
+
+Read-only component trees (`chmod -R a-w`) are skipped outright rather than
+warned about once per file: a hardlink into them is impossible, so a warning
+would be noise.
+
+Caveat that remains: `System` is read-only inside `run`, but a prefix can hold a
+hardlink to a `System` inode, and writing through that path outside `run` would
+mutate the shared inode. Keep components read-only and re-promote deliberately.
+
+## Session runtime: tmpfs overlay, folded at exit
+
+`run` makes the prefix a projection: a read-only lower layer, a per-app session
+upper on a **capped tmpfs inside the session's own mount namespace**, folded and
+discarded at exit. This is the Windows Sandbox compromise — `WCIFS` layer
+semantics for the file view, `NTUSER.MAN` semantics for the hive. Scratch never
+hits the SSD, and uncommitted changes drop on a hard kill exactly as they would
+inside Windows Sandbox.
+
+```text
+S = /run/user/<uid>/cellar/<prefix>/<app>        tmpfs mountpoint
+compose: seed fragments
+         cp hives -> Support/Cache/Base/<prefix>.{system,user}.reg
+         symlink windows/temp + AppData/Local/Temp -> Support/Cache/Temp/<prefix>/
+
+run (one namespace does all of it):
+  unshare -rm sh -c '
+    mount -t tmpfs -o size=$RAM tmpfs $S
+    mount -t overlay -o lowerdir=<prefix>,upperdir=$S/upper,workdir=$S/work $S/mnt
+    bwrap ... --bind $S/mnt <prefix>
+            inner: wine <app> ; wineserver -w ; sleep 3
+    registry absorb --base Base/<prefix>.<hive> --current $S/upper/<hive>
+                    --fragment Registries/<app>/<Hive>.reg     # still in tmpfs
+    umount $S/mnt'                                             # tmpfs dies with the ns
+```
+
+Verified on the reference host: unprivileged `unshare -rm` + overlay works
+without `fuse-overlayfs`; the tmpfs cap is honoured; a write to a lower-layer
+file copies up and leaves the lower pristine; prefix hives are **byte-identical**
+after a session; the session tmpfs is gone after exit, reclaimed by the kernel
+with the namespace.
+
+Constraints, each learned the hard way:
+
+- **The fold must run inside the namespace**, after `bwrap` exits and before the
+  subshell does. A tmpfs mounted in a child mount namespace is invisible to the
+  parent — the parent cannot even see the mount.
+- **`run` cannot `exec`.** It forks, and the sandbox waits for `wineserver` to
+  exit by itself (`wineserver -w`, then a short sleep): the hives reach disk only
+  at server exit, and `bwrap --die-with-parent` would otherwise kill the server
+  mid-session.
+- **`Temp` never lives in the upper.** `compose` symlinks `windows/temp` and
+  `AppData/Local/Temp` into `Support/Cache/Temp/<prefix>/` in the *lower* layer,
+  so a multi-gigabyte installer writes to disk and the session tmpfs stays small.
+  `CELLAR_SESSION_RAM` raises the cap for unusual sessions; the value is
+  validated as `^[0-9]+[kKmMgG]?$` because it is interpolated into a mount option
+  and `256M,suid` must be an error, not a mount.
+- **One session per (prefix, app)**, guarded by a `flock`, so an app cannot race
+  itself while different apps run concurrently against one prefix.
+- **Hard crash = uncommitted diffs dropped.** A killed session takes its tmpfs
+  with it; nothing is recovered and no stale scratch remains. That is the chosen
+  trade, and the reason there is no session-recovery command.
+- **A failed tmpfs or overlay mount aborts the run** rather than degrading to a
+  direct launch. `--no-overlay` exists for debugging and is explicitly *not*
+  stateless.
+
+The invariant, stated exactly: *prefixes launched through `run` are
+byte-identical to what `compose` produced*. Anything that bypasses `run` — a
+launcher that manages its own container, an absolute-path wine call — is outside
+it, which is why `verify` checks the invariants rather than assuming them.
+
+## Output contract
+
+- **stdout carries data**, stderr carries diagnostics: `status` tables and
+  records, `registry` dumps, `run -n` plans.
+- **`registry -` reads stdin** and dies quietly on `SIGPIPE`, so it composes in a
+  pipeline like any filter: `registry canon - < system.reg | ...`.
+- **`--porcelain`** prints records, not a table: one line per item, tab
+  separated, no header, no padding, sizes in bytes. Field order is part of the
+  interface.
+- **Dry runs are the default** for anything destructive, and a dry run prints the
+  exact command lines it would have executed — including the `bwrap` and
+  `unshare` argv. A plan that cannot be rendered is a plan nobody can audit.
+
+## Testing stance
+
+- Tests never touch a real pool: they build one in a temporary directory, point
+  `WIN_ROOT` and `HOME` at it, and assert the real manifests are unchanged.
+- No Wine, no network, no root. The parts that decide **what** to do — manifests,
+  the registry algebra, dedupe selection, verification — are covered. The parts
+  that **launch** Wine are exercised by hand against a real pool, because faking
+  them proves nothing.
+- Failures that cost a day get a test: the runtime-prune rule and the
+  non-additive fragment merge are both pinned, and both were confirmed by
+  removing the fix and watching the suite fail.
+
+## Known risks and open questions
+
+- Hardlink update coupling (§ Deduplication): re-run `sync` after updates.
+- Shared AppData is keyed by app name. Prefixes that need independent state use
+  `--namespace`.
+- Shared app payloads share an update/uninstall lifecycle across prefixes. If two
+  prefixes need different versions, keep separate copies.
+- Two prefixes using the same app fragment concurrently: last fold wins. A
+  3-way merge is the intended fix.
+- Purge semantics on uninstall: which fragments to drop.
+- A session starts from the compose baseline, so it does not see another app's
+  freshly folded state without `compose --refresh`.
+- Auto-raising `CELLAR_SESSION_RAM` for installer sessions, and a `gc` for
+  `Support/Cache/Temp/<prefix>`, are both unimplemented.
+- Isolation is a filesystem property. Nothing here protects against a hostile
+  app, a hostile manifest, or a wine bug.
+
+## Future work
+
+- **Lua as the public API.** The stable surface should be `require("cellar")`,
+  not Go packages — which is why the Go packages are all `internal/`. Capability-
+  restricted (`io`, `os` and `load` never opened), deadline-bounded, and it does
+  not change the rule that scripts produce plans and the core applies them.
+- **`verify --porcelain`**, so the same records feed a CI job.
+- Distinct exit codes for session-setup failures. The prototype uses 111 for
+  a failed tmpfs mount and 112 for a failed overlay mount; here both surface
+  as plain errors and exit 1.

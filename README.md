@@ -142,6 +142,22 @@ Tabs, newlines and backslashes inside a field are escaped as `\t`, `\n`, `\\`, b
 - **Read-only component trees stay read-only.** `sync` skips them instead of warning once per file.
 - **`--dry-run` is honoured everywhere**, including the composition of the exact `bwrap` and `unshare` command lines.
 
+## Design notes
+
+[`docs/design.md`](docs/design.md) is the reasoning behind the shape, including
+the parts that are uncomfortable:
+
+- **The test for any feature:** does it lower the cost of *not* using one big
+  prefix? Something that only helps the pool while adding bookkeeping fails.
+- **CFH** — immutable system layer, shared payloads, per-user state, disposable
+  container — and why that convergence is not a claim of standardisation.
+- **Registry fragments** as the reason a rebuild is lossless, and attribution by
+  per-app session isolation instead of ownership allowlists.
+- **The incident** that made `sync` prune `*/lib*/wine`, and why a session can no
+  longer write through a hardlink at all.
+- **What is deliberately missing:** no security boundary, no hostile-manifest
+  hardening, no session recovery after a hard kill.
+
 ## Building
 
 ```sh
