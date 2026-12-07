@@ -16,7 +16,7 @@ import (
 // --- dosdevices -------------------------------------------------------------
 
 func TestFixDosdevicesRewritesOnlyInternalLinks(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 
 	src := filepath.Join(t.TempDir(), "legacy")
 	testutil.MakePrefix(t, src)
@@ -48,7 +48,7 @@ func TestFixDosdevicesRewritesOnlyInternalLinks(t *testing.T) {
 }
 
 func TestFixDosdevicesDryRunChangesNothing(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	src := filepath.Join(t.TempDir(), "legacy")
 	testutil.MakePrefix(t, src)
 	dest := filepath.Join(cfh.Prefixes, "legacy")
@@ -70,7 +70,7 @@ func TestFixDosdevicesDryRunChangesNothing(t *testing.T) {
 func TestFixAppLinksRepairsProgramFilesAndDriveC(t *testing.T) {
 	// Regression: an earlier version only scanned drive_c/* and missed
 	// "Program Files/*", which is exactly where compose puts app links.
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	dest := filepath.Join(cfh.Prefixes, "p")
 	testutil.MakePrefix(t, dest)
 
@@ -149,7 +149,7 @@ func TestPrefixModes(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.mode, func(t *testing.T) {
-			cfh := internal.NewCellarFH(testutil.NewPool(t))
+			cfh := mustPool(t)
 			src := filepath.Join(t.TempDir(), "legacy")
 			testutil.MakePrefix(t, src)
 			testutil.WriteFile(t, filepath.Join(src, "drive_c/marker.txt"), "data")
@@ -173,7 +173,7 @@ func TestPrefixModes(t *testing.T) {
 }
 
 func TestPrefixRejectsBadInput(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	good := filepath.Join(t.TempDir(), "legacy")
 	testutil.MakePrefix(t, good)
 
@@ -198,7 +198,7 @@ func TestPrefixRejectsBadInput(t *testing.T) {
 }
 
 func TestPrefixDryRunWritesNothing(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	src := filepath.Join(t.TempDir(), "legacy")
 	testutil.MakePrefix(t, src)
 	dest := filepath.Join(cfh.Prefixes, "moved")
@@ -252,7 +252,7 @@ var (
 )
 
 func TestPrefixRequiresRsync(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	src := filepath.Join(t.TempDir(), "legacy")
 	testutil.MakePrefix(t, src)
 
@@ -265,4 +265,14 @@ func TestPrefixRequiresRsync(t *testing.T) {
 	if !strings.Contains(err.Error(), "rsync") {
 		t.Fatalf("error does not mention rsync: %v", err)
 	}
+}
+
+// mustPool builds a throwaway pool and its layout handle.
+func mustPool(t *testing.T) internal.CellarFH {
+	t.Helper()
+	cfh, err := internal.NewCellarFH(testutil.NewPool(t))
+	if err != nil {
+		t.Fatalf("NewCellarFH: %v", err)
+	}
+	return cfh
 }

@@ -29,7 +29,7 @@ func nlink(t *testing.T, path string) uint64 {
 // later wineboot wrote its own PE modules through the hardlink into the runtime
 // and every process died in the loader.
 func TestRunDedupesButNeverLinksTheRunner(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	runnerLib := filepath.Join(cfh.System, "Wine/11.18/lib/wine/x86_64-windows")
 	prefix := filepath.Join(cfh.Prefixes, "demo")
 	testutil.MakePrefix(t, prefix)
@@ -80,7 +80,7 @@ func TestRunDedupesButNeverLinksTheRunner(t *testing.T) {
 }
 
 func TestRunDryRunChangesNothing(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	testutil.WriteBlob(t, filepath.Join(cfh.Applications, "A/lib/foo.dll"), 120_000, 1)
 	testutil.WriteBlob(t, filepath.Join(cfh.Applications, "B/lib/foo.dll"), 120_000, 1)
 
@@ -102,7 +102,7 @@ func TestRunDryRunChangesNothing(t *testing.T) {
 }
 
 func TestRunRespectsMinSizeAndExtensions(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	// below the default 4096 floor
 	testutil.WriteBlob(t, filepath.Join(cfh.Applications, "A/tiny.dll"), 100, 1)
 	testutil.WriteBlob(t, filepath.Join(cfh.Applications, "B/tiny.dll"), 100, 1)
@@ -132,7 +132,7 @@ func TestRunRespectsMinSizeAndExtensions(t *testing.T) {
 }
 
 func TestRunSkipsReadOnlyTrees(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	testutil.WriteBlob(t, filepath.Join(cfh.System, "Visual CXX/x64/msvcp140.dll"), 8192, 5)
 	testutil.WriteBlob(t, filepath.Join(cfh.System, "Visual CXX/x86/msvcp140.dll"), 8192, 5)
 
@@ -170,7 +170,7 @@ func TestNormalizeExtensions(t *testing.T) {
 }
 
 func TestValidation(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 
 	opts := DefaultOptions()
 	opts.MinSize = -1
@@ -219,7 +219,7 @@ func TestIsWineRuntimeDir(t *testing.T) {
 }
 
 func TestBuildTrees(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	testutil.MakePrefix(t, filepath.Join(cfh.Prefixes, "demo"))
 	if err := os.MkdirAll(filepath.Join(cfh.Prefixes, "demo/drive_c/windows/syswow64"), 0o755); err != nil {
 		t.Fatal(err)
@@ -291,7 +291,7 @@ func TestHashFile(t *testing.T) {
 }
 
 func TestRefreshPrefixesSkipsLauncherAndEmptyManifests(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 
 	// launcher manifests must not be refreshed by sync
 	launcher := internal.NewManifest(cfh, "osu", "System/Wine/11.18")
@@ -321,4 +321,14 @@ func TestRefreshPrefixesSkipsLauncherAndEmptyManifests(t *testing.T) {
 	if !manifestHasPayload(withApps) {
 		t.Error("a manifest with apps should need a refresh")
 	}
+}
+
+// mustPool builds a throwaway pool and its layout handle.
+func mustPool(t *testing.T) internal.CellarFH {
+	t.Helper()
+	cfh, err := internal.NewCellarFH(testutil.NewPool(t))
+	if err != nil {
+		t.Fatalf("NewCellarFH: %v", err)
+	}
+	return cfh
 }

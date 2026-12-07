@@ -26,7 +26,7 @@ func rowFor(out, name string) (string, bool) {
 }
 
 func TestStatusTableStates(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 
 	// ok: manifest + valid prefix
 	okPrefix := filepath.Join(cfh.Prefixes, "good")
@@ -111,7 +111,7 @@ func TestStatusTableStates(t *testing.T) {
 }
 
 func TestStatusNoSizes(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	testutil.MakePrefix(t, filepath.Join(cfh.Prefixes, "demo"))
 	m := internal.NewManifest(cfh, "demo", "System/Wine/x")
 	if err := m.Save(filepath.Join(cfh.Manifests, "demo.toml")); err != nil {
@@ -129,7 +129,7 @@ func TestStatusNoSizes(t *testing.T) {
 }
 
 func TestStatusAppsView(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 
 	a := internal.NewManifest(cfh, "alpha", "r")
 	a.Apps = []internal.ManifestApp{{Name: "Editor", Path: "Applications/Editor", Exe: "editor.exe"}}
@@ -168,7 +168,7 @@ func TestStatusAppsView(t *testing.T) {
 }
 
 func TestStatusWarnsAboutUserDir(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	if err := os.RemoveAll(cfh.User); err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func TestStatusWarnsAboutUserDir(t *testing.T) {
 }
 
 func TestStatusNameFilter(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	for _, name := range []string{"keep", "skip"} {
 		testutil.MakePrefix(t, filepath.Join(cfh.Prefixes, name))
 		m := internal.NewManifest(cfh, name, "r")
@@ -211,7 +211,7 @@ func TestStatusNameFilter(t *testing.T) {
 }
 
 func TestPorcelainPrefixes(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	testutil.MakePrefix(t, filepath.Join(cfh.Prefixes, "demo"))
 	m := internal.NewManifest(cfh, "demo", "System/Wine/11.18")
 	m.Apps = []internal.ManifestApp{{Name: "Editor", Path: "Applications/Editor", Exe: "editor.exe"}}
@@ -258,7 +258,7 @@ func TestPorcelainPrefixes(t *testing.T) {
 }
 
 func TestPorcelainApps(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	for _, name := range []string{"alpha", "beta"} {
 		m := internal.NewManifest(cfh, name, "System/Wine/11.18")
 		m.Apps = []internal.ManifestApp{{Name: "Shared", Path: "Applications/Shared", Exe: "shared.exe"}}
@@ -292,7 +292,7 @@ func TestPorcelainApps(t *testing.T) {
 }
 
 func TestPorcelainEscapesFreeFormFields(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	// a tab in an app name would otherwise invent a field and break the record
 	m := internal.NewManifest(cfh, "demo", "System/Wine/11.18")
 	m.Apps = []internal.ManifestApp{{Name: "Weird\tName", Path: "Applications/Weird", Exe: "weird.exe"}}
@@ -316,7 +316,7 @@ func TestPorcelainEscapesFreeFormFields(t *testing.T) {
 }
 
 func TestPorcelainRejectsNoSizes(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	err := Run(cfh, Options{Porcelain: true, NoSizes: true})
 	if err == nil {
 		t.Fatal("--porcelain --no-sizes must be rejected, not silently resolved")
@@ -324,4 +324,14 @@ func TestPorcelainRejectsNoSizes(t *testing.T) {
 	if !strings.Contains(err.Error(), "no-sizes") {
 		t.Errorf("error should name the conflicting flag, got %v", err)
 	}
+}
+
+// mustPool builds a throwaway pool and its layout handle.
+func mustPool(t *testing.T) internal.CellarFH {
+	t.Helper()
+	cfh, err := internal.NewCellarFH(testutil.NewPool(t))
+	if err != nil {
+		t.Fatalf("NewCellarFH: %v", err)
+	}
+	return cfh
 }

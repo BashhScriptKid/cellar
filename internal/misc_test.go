@@ -9,7 +9,7 @@ import (
 )
 
 func TestNameFromArg(t *testing.T) {
-	cfh := NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	prefix := filepath.Join(cfh.Prefixes, "demo")
 	testutil.MakePrefix(t, prefix)
 

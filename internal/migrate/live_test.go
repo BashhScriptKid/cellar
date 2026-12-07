@@ -18,7 +18,7 @@ import (
 // deleted, those tests should go with them.
 
 func TestImportWritesUsableManifest(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	if err := os.MkdirAll(filepath.Join(cfh.System, "Wine", "11.18"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestImportWritesUsableManifest(t *testing.T) {
 }
 
 func TestImportRefusesQuietlyDestructiveCases(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	src := filepath.Join(t.TempDir(), "legacy")
 	testutil.MakePrefix(t, src)
 
@@ -98,7 +98,7 @@ func TestImportRefusesQuietlyDestructiveCases(t *testing.T) {
 }
 
 func TestAppDataApplyMovesAndUpdatesManifest(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	prefix := filepath.Join(cfh.Prefixes, "demo")
 	testutil.MakePrefix(t, prefix)
 
@@ -136,7 +136,7 @@ func TestAppDataApplyMovesAndUpdatesManifest(t *testing.T) {
 }
 
 func TestAppDataRequiresSelectionToApply(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	prefix := filepath.Join(cfh.Prefixes, "demo")
 	testutil.MakePrefix(t, prefix)
 
@@ -144,4 +144,14 @@ func TestAppDataRequiresSelectionToApply(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "--all or --only") {
 		t.Fatalf("got %v, want a --all/--only error", err)
 	}
+}
+
+// mustPool builds a throwaway pool and its layout handle.
+func mustPool(t *testing.T) internal.CellarFH {
+	t.Helper()
+	cfh, err := internal.NewCellarFH(testutil.NewPool(t))
+	if err != nil {
+		t.Fatalf("NewCellarFH: %v", err)
+	}
+	return cfh
 }

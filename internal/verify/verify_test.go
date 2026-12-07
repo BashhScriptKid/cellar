@@ -18,7 +18,7 @@ import (
 // healthyPool builds a pool where every check passes.
 func healthyPool(t *testing.T) internal.CellarFH {
 	t.Helper()
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	runner := testutil.MakeRunner(t, cfh.Root, "11.18")
 
 	testutil.MakePrefix(t, filepath.Join(cfh.Prefixes, "demo"))
@@ -52,7 +52,7 @@ func TestRunOnHealthyPool(t *testing.T) {
 }
 
 func TestRunReportsBrokenPrefix(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	runner := testutil.MakeRunner(t, cfh.Root, "11.18")
 
 	// a prefix directory with no hives at all
@@ -75,7 +75,7 @@ func TestRunReportsBrokenPrefix(t *testing.T) {
 }
 
 func TestRunFailsOnMissingAppSource(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	runner := testutil.MakeRunner(t, cfh.Root, "11.18")
 	testutil.MakePrefix(t, filepath.Join(cfh.Prefixes, "demo"))
 
@@ -96,7 +96,7 @@ func TestRunFailsOnMissingAppSource(t *testing.T) {
 }
 
 func TestRunFailsOnMissingRunner(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	testutil.MakePrefix(t, filepath.Join(cfh.Prefixes, "demo"))
 	m := internal.NewManifest(cfh, "demo", "System/Wine/does-not-exist")
 	if err := m.Save(filepath.Join(cfh.Manifests, "demo.toml")); err != nil {
@@ -114,7 +114,7 @@ func TestRunFailsOnMissingRunner(t *testing.T) {
 }
 
 func TestRunWarnsAndStrictEscalates(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	runner := testutil.MakeRunner(t, cfh.Root, "11.18")
 	testutil.MakePrefix(t, filepath.Join(cfh.Prefixes, "demo"))
 
@@ -140,7 +140,7 @@ func TestRunWarnsAndStrictEscalates(t *testing.T) {
 }
 
 func TestRunFailsWhenUserDirIsASymlink(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 
 	// replace the real User dir with a symlink: run cannot mount on one
 	if err := os.RemoveAll(cfh.User); err != nil {
@@ -153,7 +153,6 @@ func TestRunFailsWhenUserDirIsASymlink(t *testing.T) {
 	if err := os.Symlink(elsewhere, cfh.User); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
-
 	var err error
 	out := testutil.CaptureStderr(t, func() { err = Run(cfh, Options{}) })
 	if err == nil {
@@ -165,7 +164,7 @@ func TestRunFailsWhenUserDirIsASymlink(t *testing.T) {
 }
 
 func TestRunWarnsOnMissingPoolDirs(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	if err := os.RemoveAll(cfh.SupportApplications); err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +228,7 @@ func TestRunDeepFindsDanglingSymlinks(t *testing.T) {
 }
 
 func TestRunReportsWineUserDirForManifestUser(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	runner := testutil.MakeRunner(t, cfh.Root, "11.18")
 	prefix := filepath.Join(cfh.Prefixes, "demo")
 	testutil.MakePrefix(t, prefix)
@@ -249,4 +248,14 @@ func TestRunReportsWineUserDirForManifestUser(t *testing.T) {
 	if !strings.Contains(out, "user dir missing") || !strings.Contains(out, "someoneelse") {
 		t.Errorf("missing Wine user dir not reported for the manifest user:\n%s", out)
 	}
+}
+
+// mustPool builds a throwaway pool and its layout handle.
+func mustPool(t *testing.T) internal.CellarFH {
+	t.Helper()
+	cfh, err := internal.NewCellarFH(testutil.NewPool(t))
+	if err != nil {
+		t.Fatalf("NewCellarFH: %v", err)
+	}
+	return cfh
 }

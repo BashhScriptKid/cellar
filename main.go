@@ -113,7 +113,10 @@ func dispatch(argv []string) error {
 	if winRoot == "" {
 		winRoot = "/Windows"
 	}
-	cfh := internal.NewCellarFH(winRoot)
+	cfh, err := internal.NewCellarFH(winRoot)
+	if err != nil {
+		return err
+	}
 
 	return runSubcommand(cfh, cli)
 }

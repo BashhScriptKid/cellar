@@ -146,7 +146,7 @@ func TestBuildDLLOverrides(t *testing.T) {
 }
 
 func TestBuildBwrapArgs(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	m := internal.NewManifest(cfh, "demo", "System/Wine/x")
 	m.Bridges = map[string]string{"media": "/media", "mnt": "/mnt"}
 
@@ -227,7 +227,7 @@ func TestExitErrorMessage(t *testing.T) {
 }
 
 func TestRunRejectsBadSessionRAM(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	m := internal.NewManifest(cfh, "demo", "System/Wine/11.18")
 	if err := m.Save(filepath.Join(cfh.Manifests, "demo.toml")); err != nil {
 		t.Fatal(err)
@@ -264,4 +264,14 @@ func TestRunRejectsBadSessionRAM(t *testing.T) {
 	if !strings.Contains(err.Error(), "CELLAR_SESSION_RAM") {
 		t.Fatalf("error does not name the variable: %v", err)
 	}
+}
+
+// mustPool builds a throwaway pool and its layout handle.
+func mustPool(t *testing.T) internal.CellarFH {
+	t.Helper()
+	cfh, err := internal.NewCellarFH(testutil.NewPool(t))
+	if err != nil {
+		t.Fatalf("NewCellarFH: %v", err)
+	}
+	return cfh
 }

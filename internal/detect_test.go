@@ -10,7 +10,7 @@ import (
 
 // symlinkOrSkip keeps the suite usable on filesystems without symlinks.
 func TestDetectAppsFromProgramFilesAndDriveC(t *testing.T) {
-	cfh := NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	prefix := filepath.Join(cfh.Prefixes, "p")
 	testutil.MakePrefix(t, prefix)
 
@@ -59,7 +59,7 @@ func TestDetectAppsFromProgramFilesAndDriveC(t *testing.T) {
 }
 
 func TestDetectAppsFromComposeLock(t *testing.T) {
-	cfh := NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	prefix := filepath.Join(cfh.Prefixes, "p")
 	testutil.MakePrefix(t, prefix)
 
@@ -79,7 +79,7 @@ func TestDetectAppsFromComposeLock(t *testing.T) {
 }
 
 func TestDetectAppsIgnoresForeignSymlinks(t *testing.T) {
-	cfh := NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	prefix := filepath.Join(cfh.Prefixes, "p")
 	testutil.MakePrefix(t, prefix)
 
@@ -93,7 +93,7 @@ func TestDetectAppsIgnoresForeignSymlinks(t *testing.T) {
 }
 
 func TestDetectAppDataScopes(t *testing.T) {
-	cfh := NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	prefix := filepath.Join(cfh.Prefixes, "p")
 	testutil.MakePrefix(t, prefix)
 
@@ -126,7 +126,7 @@ func TestDetectAppDataScopes(t *testing.T) {
 }
 
 func TestDetectDLLComponentAndFonts(t *testing.T) {
-	cfh := NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 
 	prefix := filepath.Join(cfh.Prefixes, "p")
 	testutil.MakePrefix(t, prefix)

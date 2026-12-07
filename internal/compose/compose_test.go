@@ -102,7 +102,7 @@ func TestInjectFontsFiltersExtensions(t *testing.T) {
 }
 
 func TestLinkAppDataCreatesBothSides(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	linkPath := filepath.Join(cfh.Prefixes, "p", "drive_c/users/tester/AppData/Local/Editor")
 
 	if err := linkAppData(cfh, "Internal/Editor", linkPath, false); err != nil {
@@ -130,7 +130,7 @@ func TestResolveComposeUser(t *testing.T) {
 }
 
 func TestFindWinetricksPrecedence(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 
 	t.Run("env wins", func(t *testing.T) {
 		t.Setenv("WINETRICKS", "/custom/winetricks")
@@ -176,7 +176,7 @@ func TestIsExecutable(t *testing.T) {
 }
 
 func TestWriteComposeStampFeedsDetectApps(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	prefix := filepath.Join(cfh.Prefixes, "demo")
 	testutil.MakePrefix(t, prefix)
 
@@ -202,4 +202,14 @@ func TestWriteComposeStampFeedsDetectApps(t *testing.T) {
 	if apps := internal.DetectApps(cfh, prefix); len(apps) != 2 {
 		t.Errorf("DetectApps read %d apps from the stamp, want 2", len(apps))
 	}
+}
+
+// mustPool builds a throwaway pool and its layout handle.
+func mustPool(t *testing.T) internal.CellarFH {
+	t.Helper()
+	cfh, err := internal.NewCellarFH(testutil.NewPool(t))
+	if err != nil {
+		t.Fatalf("NewCellarFH: %v", err)
+	}
+	return cfh
 }

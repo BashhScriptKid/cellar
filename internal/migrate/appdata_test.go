@@ -60,7 +60,7 @@ func TestMatchesAnyPattern(t *testing.T) {
 }
 
 func TestClassifyAppDataEntry(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 
 	// plain directory, no target yet: move
 	src := filepath.Join(t.TempDir(), "TestApp")
@@ -223,7 +223,7 @@ func TestCopyDirTree(t *testing.T) {
 // move out, symlink back, rewrite the manifest, then confirm the replay is a
 // no-op that leaves the manifest byte-identical.
 func TestAppDataApplyIsIdempotent(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	prefix := filepath.Join(cfh.Prefixes, "demo")
 	testutil.MakePrefix(t, prefix)
 
@@ -276,7 +276,7 @@ func TestAppDataApplyIsIdempotent(t *testing.T) {
 }
 
 func TestAppDataDryRunLeavesPoolAlone(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	prefix := filepath.Join(cfh.Prefixes, "demo")
 	testutil.MakePrefix(t, prefix)
 	userDir := filepath.Join(prefix, "drive_c/users/tester")
@@ -306,7 +306,7 @@ func TestAppDataDryRunLeavesPoolAlone(t *testing.T) {
 }
 
 func TestAppDataValidation(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	testutil.MakePrefix(t, filepath.Join(cfh.Prefixes, "demo"))
 
 	cases := []struct {

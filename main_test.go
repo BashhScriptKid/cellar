@@ -215,7 +215,7 @@ func addPrefix(t *testing.T, cfh internal.CellarFH, name string) {
 }
 
 func TestStatusCommandOutput(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	addPrefix(t, cfh, "demo")
 
 	var err error
@@ -235,7 +235,7 @@ func TestStatusCommandOutput(t *testing.T) {
 }
 
 func TestStatusAppsViewCommand(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	addPrefix(t, cfh, "demo")
 	m, err := internal.LoadManifestByArg(cfh, "demo")
 	if err != nil {
@@ -257,7 +257,7 @@ func TestStatusAppsViewCommand(t *testing.T) {
 }
 
 func TestVerifyCommandExitCode(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	addPrefix(t, cfh, "demo")
 
 	var err error
@@ -268,7 +268,7 @@ func TestVerifyCommandExitCode(t *testing.T) {
 	}
 
 	// a completely empty pool is healthy
-	empty := internal.NewCellarFH(testutil.NewPool(t))
+	empty := mustPool(t)
 	_ = testutil.CaptureStdout(t, func() { err = dispatch([]string{"cellar", "verify"}) })
 	if err != nil {
 		t.Fatalf("verify on an empty pool failed: %v", err)
@@ -277,7 +277,7 @@ func TestVerifyCommandExitCode(t *testing.T) {
 }
 
 func TestSyncCommandIsDryByDefault(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	for _, rel := range []string{"Applications/A/lib/foo.dll", "Applications/B/lib/foo.dll"} {
 		path := filepath.Join(cfh.Root, rel)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -310,7 +310,7 @@ func TestSyncCommandIsDryByDefault(t *testing.T) {
 }
 
 func TestSyncCommandRejectsStrayArgs(t *testing.T) {
-	internal.NewCellarFH(testutil.NewPool(t))
+	_ = mustPool(t)
 	err := dispatch([]string{"cellar", "sync", "unexpected"})
 	if err == nil || !strings.Contains(err.Error(), "unexpected argument") {
 		t.Fatalf("got %v, want an unexpected-argument error", err)
@@ -320,7 +320,7 @@ func TestSyncCommandRejectsStrayArgs(t *testing.T) {
 func TestMountSessionHiddenSubcommand(t *testing.T) {
 	// runOverlayNamespace re-execs the binary as `cellar __mount-session ...`;
 	// a truncated invocation must fail loudly instead of mounting something.
-	internal.NewCellarFH(testutil.NewPool(t))
+	_ = mustPool(t)
 	err := dispatch([]string{"cellar", "__mount-session", "sess", "prefix"})
 	if err == nil {
 		t.Fatal("a short __mount-session argument list was accepted")
@@ -331,7 +331,7 @@ func TestMountSessionHiddenSubcommand(t *testing.T) {
 }
 
 func TestUnknownSubcommandIsAnError(t *testing.T) {
-	internal.NewCellarFH(testutil.NewPool(t))
+	_ = mustPool(t)
 	err := dispatch([]string{"cellar", "definitely-not-a-verb"})
 	if err == nil {
 		t.Fatal("an unknown subcommand returned no error")
@@ -342,7 +342,7 @@ func TestUnknownSubcommandIsAnError(t *testing.T) {
 // prints for it, so argument handling can be asserted without launching Wine.
 func runPlan(t *testing.T, runArgs ...string) string {
 	t.Helper()
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	runner := testutil.MakeRunner(t, cfh.Root, "11.18-test")
 
 	m := internal.NewManifest(cfh, "p", runner)
@@ -399,4 +399,14 @@ func TestRunDryRunFlagMustPrecedePositionals(t *testing.T) {
 	if !strings.Contains(out, "paintdotnet.exe -n") {
 		t.Errorf("want `-n` forwarded to the app:\n%s", out)
 	}
+}
+
+// mustPool builds a throwaway pool and its layout handle.
+func mustPool(t *testing.T) internal.CellarFH {
+	t.Helper()
+	cfh, err := internal.NewCellarFH(testutil.NewPool(t))
+	if err != nil {
+		t.Fatalf("NewCellarFH: %v", err)
+	}
+	return cfh
 }

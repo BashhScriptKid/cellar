@@ -2,6 +2,7 @@ package internal
 
 import (
 	"cmp"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
@@ -92,8 +93,19 @@ type CellarFH struct {
 	WinetricksBin string
 }
 
-func NewCellarFH(root string) CellarFH {
-	layout := NewLayout(cmp.Or(root, os.Getenv("WIN_ROOT"), "/Windows"))
+// NewCellarFH resolves the pool layout for root, falling back to WIN_ROOT and
+// then to /Windows. An explicit root is used as given: a wrong root is an error,
+// not a reason to quietly operate on /Windows — that substitution would make a
+// sandboxed test or a --root typo write to the live pool.
+//
+// It touches nothing: the session runtime directory is created by run, so that
+// status and verify stay read-only.
+func NewCellarFH(root string) (CellarFH, error) {
+	pool := cmp.Or(root, os.Getenv("WIN_ROOT"), "/Windows")
+	if info, err := os.Stat(pool); err != nil || !info.IsDir() {
+		return CellarFH{}, fmt.Errorf("no Cellar pool at %s (set WIN_ROOT or --root)", pool)
+	}
+	layout := NewLayout(pool)
 
 	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
 	if runtimeDir == "" {
@@ -107,7 +119,9 @@ func NewCellarFH(root string) CellarFH {
 	if u, err := user.Current(); err == nil && u.Username != "" {
 		defaultUser = u.Username
 	}
-	defaultUser = cmp.Or(defaultUser, "bashh")
+	if defaultUser == "" {
+		return CellarFH{}, fmt.Errorf("cannot determine the Windows account name; set USER")
+	}
 
 	winetricks := os.Getenv("WINETRICKS")
 	if winetricks == "" {
@@ -125,5 +139,5 @@ func NewCellarFH(root string) CellarFH {
 		SessionRAM:    cmp.Or(os.Getenv("CELLAR_SESSION_RAM"), "256M"),
 		DefaultUser:   defaultUser,
 		WinetricksBin: winetricks,
-	}
+	}, nil
 }

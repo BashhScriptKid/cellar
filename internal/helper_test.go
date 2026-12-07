@@ -7,21 +7,27 @@ import (
 	"testing"
 
 	"Cellar/internal/testutil"
+	"strings"
 )
 
 // newTestFH builds a CellarFH over a throwaway root and creates the directory
 // skeleton the pool expects. Nothing here ever touches a real pool.
 // makePrefix creates the minimum a Wine prefix needs to be recognised.
 func TestNewCellarFH(t *testing.T) {
-	cfh := NewCellarFH("/pool")
+	root := testutil.NewPool(t)
+	cfh, err := NewCellarFH(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	want := map[string]string{
-		"Root":         "/pool",
-		"Prefixes":     "/pool/Prefixes",
-		"Manifests":    "/pool/Prefixes/.manifests",
-		"System":       "/pool/System",
-		"Applications": "/pool/Applications",
-		"Support":      "/pool/Support",
-		"User":         "/pool/User",
+		"Root":         root,
+		"Prefixes":     filepath.Join(root, "Prefixes"),
+		"Manifests":    filepath.Join(root, "Prefixes/.manifests"),
+		"System":       filepath.Join(root, "System"),
+		"Applications": filepath.Join(root, "Applications"),
+		"Support":      filepath.Join(root, "Support"),
+		"User":         filepath.Join(root, "User"),
 	}
 	got := map[string]string{
 		"Root":         cfh.Root,
@@ -38,13 +44,49 @@ func TestNewCellarFH(t *testing.T) {
 		}
 	}
 
-	if fromEnv := NewCellarFH(""); os.Getenv("WIN_ROOT") != "" && fromEnv.Root != os.Getenv("WIN_ROOT") {
+	if fromEnv, _ := NewCellarFH(""); os.Getenv("WIN_ROOT") != "" && fromEnv.Root != os.Getenv("WIN_ROOT") {
 		t.Errorf("empty root should fall back to WIN_ROOT, got %q", fromEnv.Root)
 	}
 }
 
+// An explicit root wins over /Windows. Silently substituting the default would
+// point a sandboxed test — or a mistyped --root — at the live pool.
+func TestNewCellarFHKeepsAnExplicitRoot(t *testing.T) {
+	root := testutil.NewPool(t)
+	cfh, err := NewCellarFH(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfh.Root != root {
+		t.Fatalf("root = %q, want the one given (%q)", cfh.Root, root)
+	}
+	if cfh.Root == "/Windows" {
+		t.Fatal("an explicit root was replaced by /Windows")
+	}
+}
+
+func TestNewCellarFHRejectsAMissingPool(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "nope")
+	if _, err := NewCellarFH(missing); err == nil {
+		t.Fatal("a nonexistent pool must be an error, not a silent default")
+	} else if !strings.Contains(err.Error(), missing) {
+		t.Errorf("the error should name the path, got %v", err)
+	}
+}
+
+// A file where the pool should be is an error too: the layout cannot work.
+func TestNewCellarFHRejectsAFileAsPool(t *testing.T) {
+	notAPool := filepath.Join(t.TempDir(), "pool")
+	if err := os.WriteFile(notAPool, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewCellarFH(notAPool); err == nil {
+		t.Fatal("a regular file as pool root must be rejected")
+	}
+}
+
 func TestIsWinePrefix(t *testing.T) {
-	cfh := NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	good := filepath.Join(cfh.Prefixes, "good")
 	testutil.MakePrefix(t, good)
 	if !IsWinePrefix(good) {
@@ -78,7 +120,7 @@ func TestIsWinePrefix(t *testing.T) {
 }
 
 func TestResolvePathAndSubPath(t *testing.T) {
-	cfh := NewCellarFH("/pool")
+	cfh := mustPool(t)
 
 	if got := ResolvePath(cfh, "/abs/path"); got != "/abs/path" {
 		t.Errorf("absolute path was rewritten: %q", got)
@@ -86,7 +128,7 @@ func TestResolvePathAndSubPath(t *testing.T) {
 	if got := ResolvePath(cfh, ""); got != "" {
 		t.Errorf("empty path = %q", got)
 	}
-	if got := ResolvePath(cfh, "Applications/App"); got != "/pool/Applications/App" {
+	if got := ResolvePath(cfh, "Applications/App"); got != filepath.Join(cfh.Root, "Applications/App") {
 		t.Errorf("relative path = %q", got)
 	}
 
@@ -111,7 +153,7 @@ func TestResolvePathAndSubPath(t *testing.T) {
 }
 
 func TestAllPrefixNames(t *testing.T) {
-	cfh := NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 
 	testutil.MakePrefix(t, filepath.Join(cfh.Prefixes, "beta"))
 	testutil.MakePrefix(t, filepath.Join(cfh.Prefixes, "alpha"))
@@ -214,7 +256,7 @@ func TestDirApparentSize(t *testing.T) {
 }
 
 func TestDetectWineArch(t *testing.T) {
-	cfh := NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 
 	fromReg := filepath.Join(cfh.Prefixes, "fromreg")
 	testutil.MakePrefix(t, fromReg)
@@ -242,7 +284,7 @@ func TestDetectWineArch(t *testing.T) {
 }
 
 func TestGetDefaultWineRuntime(t *testing.T) {
-	cfh := NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	if got := GetDefaultWineRuntime(cfh.System); got != "" {
 		t.Errorf("empty System returned %q", got)
 	}
@@ -256,4 +298,14 @@ func TestGetDefaultWineRuntime(t *testing.T) {
 	if got, want := GetDefaultWineRuntime(cfh.System), "System/Wine/9.0"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
+}
+
+// mustPool builds a throwaway pool and its layout handle.
+func mustPool(t *testing.T) CellarFH {
+	t.Helper()
+	cfh, err := NewCellarFH(testutil.NewPool(t))
+	if err != nil {
+		t.Fatalf("NewCellarFH: %v", err)
+	}
+	return cfh
 }

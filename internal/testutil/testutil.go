@@ -24,7 +24,8 @@ import (
 // ~/.wine and the wine guard cannot depend on the machine running the tests.
 //
 // This package deliberately does not import Cellar/internal: package-internal
-// tests import testutil, so importing internal here would close a cycle.
+// tests import testutil, so importing internal here would close a cycle. Test
+// packages that want a CellarFH wrap NewPool themselves (mustPool in each).
 func NewPool(t *testing.T) string {
 	t.Helper()
 

@@ -14,7 +14,7 @@ import (
 // captureStderr runs fn with os.Stderr redirected and returns what it wrote.
 // poolSnapshot fingerprints every file under the pool: name, mode and content.
 func TestComposeDryRunChangesNothingButPlans(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 
 	m := internal.NewManifest(cfh, "demo", "System/Wine/11.18")
 	m.Apps = []internal.ManifestApp{{Name: "Editor", Path: "Applications/Editor", Exe: "editor.exe"}}
@@ -50,7 +50,7 @@ func TestComposeDryRunChangesNothingButPlans(t *testing.T) {
 // makeRunner writes stub wine binaries so the non-dry code path passes its
 // executable check. Nothing here is ever run: the prefix already exists.
 func TestComposeOnExistingPrefixIsANoop(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	prefix := filepath.Join(cfh.Prefixes, "demo")
 	testutil.MakePrefix(t, prefix)
 	testutil.MakeRunner(t, cfh.Root, "11.18")
@@ -75,7 +75,7 @@ func TestComposeOnExistingPrefixIsANoop(t *testing.T) {
 }
 
 func TestComposeValidation(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 
 	if err := Run(cfh, Options{}); err == nil {
 		t.Error("empty name accepted")
@@ -100,7 +100,7 @@ func TestComposeValidation(t *testing.T) {
 }
 
 func TestComposeRebuildDryRunPlansRemoval(t *testing.T) {
-	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	prefix := filepath.Join(cfh.Prefixes, "demo")
 	testutil.MakePrefix(t, prefix)
 

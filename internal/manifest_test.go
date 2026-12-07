@@ -10,7 +10,7 @@ import (
 )
 
 func TestLoadManifestAppliesDefaults(t *testing.T) {
-	cfh := NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	path := filepath.Join(cfh.Manifests, "plain.toml")
 	testutil.WriteFile(t, path, `runner = "System/Wine/11.18-staging-wow64"
 `)
@@ -35,7 +35,7 @@ func TestLoadManifestAppliesDefaults(t *testing.T) {
 }
 
 func TestLoadManifestRejectsUnknownKeys(t *testing.T) {
-	cfh := NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	cases := map[string]string{
 		"top level typo": `runner = "r"
 runnr = "oops"
@@ -61,7 +61,7 @@ oops = 1
 }
 
 func TestLoadManifestByArgFallsBackToFilename(t *testing.T) {
-	cfh := NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	testutil.WriteFile(t, filepath.Join(cfh.Manifests, "named.toml"), "runner = \"r\"\n")
 
 	m, err := LoadManifestByArg(cfh, "named")
@@ -84,7 +84,7 @@ func TestLoadManifestByArgFallsBackToFilename(t *testing.T) {
 }
 
 func TestResolveManifestPath(t *testing.T) {
-	cfh := NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	abs := filepath.Join(cfh.Manifests, "by-name.toml")
 	testutil.WriteFile(t, abs, "runner = \"r\"\n")
 
@@ -112,7 +112,7 @@ func TestResolveManifestPath(t *testing.T) {
 }
 
 func TestManifestSaveIsAtomicAndRoundTrips(t *testing.T) {
-	cfh := NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	m := NewManifest(cfh, "saved", "System/Wine/11.18-staging-wow64")
 	m.Apps = []ManifestApp{{Name: "Editor", Path: "Applications/Editor", Exe: "editor.exe", ProgramFiles: true}}
 	m.AppData = []ManifestAppData{{App: "Editor", Local: "Internal/Editor"}}
@@ -157,7 +157,7 @@ func TestManifestSaveIsAtomicAndRoundTrips(t *testing.T) {
 }
 
 func TestManifestSaveCreatesDirectory(t *testing.T) {
-	cfh := NewCellarFH(testutil.NewPool(t))
+	cfh := mustPool(t)
 	m := NewManifest(cfh, "deep", "r")
 	path := filepath.Join(cfh.Manifests, "nested", "deep.toml")
 	if err := m.Save(path); err != nil {
@@ -169,7 +169,7 @@ func TestManifestSaveCreatesDirectory(t *testing.T) {
 }
 
 func TestNewManifestDefaults(t *testing.T) {
-	cfh := NewCellarFH("/pool")
+	cfh := mustPool(t)
 	m := NewManifest(cfh, "demo", "System/Wine/x")
 	if m.Prefix != "demo" || m.Runner != "System/Wine/x" {
 		t.Errorf("name/runner = %q/%q", m.Prefix, m.Runner)
@@ -177,8 +177,8 @@ func TestNewManifestDefaults(t *testing.T) {
 	if m.Arch != "win64" || m.AppDrive != "d" || m.UnixDrive != "x" {
 		t.Errorf("defaults = arch %q drives %q/%q", m.Arch, m.AppDrive, m.UnixDrive)
 	}
-	if m.HomeBind != "/pool/User" {
-		t.Errorf("home_bind = %q, want the pool User dir", m.HomeBind)
+	if m.HomeBind != cfh.User {
+		t.Errorf("home_bind = %q, want the pool User dir (%q)", m.HomeBind, cfh.User)
 	}
 	if m.Bridges["media"] != "/media" || m.Bridges["mnt"] != "/mnt" {
 		t.Errorf("bridges = %+v", m.Bridges)
