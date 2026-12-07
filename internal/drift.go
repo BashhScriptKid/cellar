@@ -1,4 +1,4 @@
-package verify
+package internal
 
 import (
 	"fmt"
@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"Cellar/internal"
 	"Cellar/internal/registry"
 )
 
@@ -56,11 +55,11 @@ func (d DriftReport) Reasons() []string {
 // InspectDrift compares a live prefix against its compose baseline, declared
 // app registry fragments, and externalized AppData directories to detect
 // untracked ("pet") state that --rebuild would destroy.
-func InspectDrift(cfh internal.CellarFH, m internal.Manifest, prefixDir string) DriftReport {
+func InspectDrift(cfh CellarFH, m Manifest, prefixDir string) DriftReport {
 	var report DriftReport
 	prefixName := filepath.Base(prefixDir)
 
-	if !internal.FileExists(filepath.Join(prefixDir, ".compose.lock")) {
+	if !FileExists(filepath.Join(prefixDir, ".compose.lock")) {
 		report.HasFragments = fragmentsExist(cfh, m)
 		report.UnlinkedAppData = scanUnlinkedAppData(prefixDir)
 		return report
@@ -72,10 +71,10 @@ func InspectDrift(cfh internal.CellarFH, m internal.Manifest, prefixDir string) 
 			continue
 		}
 		regDir := filepath.Join(cfh.SupportApplicationsRegistries, app.Name)
-		if f := filepath.Join(regDir, "System.reg"); internal.FileExists(f) {
+		if f := filepath.Join(regDir, "System.reg"); FileExists(f) {
 			sysFrags = append(sysFrags, f)
 		}
-		if f := filepath.Join(regDir, "User.reg"); internal.FileExists(f) {
+		if f := filepath.Join(regDir, "User.reg"); FileExists(f) {
 			usrFrags = append(usrFrags, f)
 		}
 	}
@@ -98,16 +97,16 @@ func InspectDrift(cfh internal.CellarFH, m internal.Manifest, prefixDir string) 
 	return report
 }
 
-func resolveBaselineHive(cfh internal.CellarFH, prefixName, hiveName string) string {
+func resolveBaselineHive(cfh CellarFH, prefixName, hiveName string) string {
 	p := filepath.Join(cfh.CacheBaseDir(), prefixName+"."+hiveName)
-	if internal.FileExists(p) {
+	if FileExists(p) {
 		return p
 	}
 	return ""
 }
 
 func countHiveDrift(basePath, livePath string, fragPaths []string, rootSpec string) (keys, values int) {
-	if !internal.FileExists(livePath) {
+	if !FileExists(livePath) {
 		return 0, 0
 	}
 	expected, err := registry.ParseFile(basePath)
@@ -186,13 +185,13 @@ func scanUnlinkedAppData(prefixDir string) []string {
 }
 
 // fragmentsExist reports whether any declared app has a registry fragment yet.
-func fragmentsExist(cfh internal.CellarFH, m internal.Manifest) bool {
+func fragmentsExist(cfh CellarFH, m Manifest) bool {
 	for _, app := range m.Apps {
 		if app.Name == "" {
 			continue
 		}
-		if internal.FileExists(filepath.Join(cfh.RegistryDir(app.Name), "System.reg")) ||
-			internal.FileExists(filepath.Join(cfh.RegistryDir(app.Name), "User.reg")) {
+		if FileExists(filepath.Join(cfh.RegistryDir(app.Name), "System.reg")) ||
+			FileExists(filepath.Join(cfh.RegistryDir(app.Name), "User.reg")) {
 			return true
 		}
 	}

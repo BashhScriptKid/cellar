@@ -83,7 +83,7 @@ func verifyPrefix(cfh internal.CellarFH, name, conf, prefix string, deep bool) (
 	// A prefix whose registry has moved beyond its compose baseline is a pet:
 	// --rebuild reproduces compose output, and nothing else.
 	if prefixOK {
-		if drift := InspectDrift(cfh, m, prefix); drift.IsPet() {
+		if drift := internal.InspectDrift(cfh, m, prefix); drift.IsPet() {
 			for _, reason := range drift.Reasons() {
 				pWarn("%s", reason)
 			}

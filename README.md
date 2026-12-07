@@ -93,7 +93,7 @@ That means it can be validated (`cellar verify`), generated (`cellar import`), d
 | Command | What it does |
 | --- | --- |
 | `cellar new <name>` | Write a manifest scaffold |
-| `cellar compose <name>` | Build or re-apply a prefix from its manifest (`--dry-run`, `--refresh`, `--rebuild`) |
+| `cellar compose <name>` | Build or re-apply a prefix from its manifest (`--dry-run`, `--refresh`, `--rebuild`; `--rebuild` refuses a prefix whose registry no fragment describes unless `--force`) |
 | `cellar run <prefix> [app]` | Launch inside a sandboxed, RAM-backed session |
 | `cellar status [--apps]` | Pool inventory: sizes, state, and who owns which app |
 | `cellar verify [--strict] [--deep]` | Read-only check of the whole pool; non-zero exit on failure |
@@ -141,6 +141,7 @@ Tabs, newlines and backslashes inside a field are escaped as `\t`, `\n`, `\\`, b
 - **No `~/.wine`.** A stray one is reported by `verify`, since anything not in the pool can drift into a prefix unseen.
 - **Read-only component trees stay read-only.** `sync` skips them instead of warning once per file.
 - **`--dry-run` is honoured everywhere**, including the composition of the exact `bwrap` and `unshare` command lines.
+- **`--rebuild` will not silently discard registry state.** It re-runs `wineboot` and re-seeds fragments; it does not replay a baseline. When a prefix holds state that no fragment describes, it refuses and says why — `--force` discards it deliberately. `cellar verify` reports the same condition before you get there.
 
 ## Design notes
 

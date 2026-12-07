@@ -213,3 +213,72 @@ func mustPool(t *testing.T) internal.CellarFH {
 	}
 	return cfh
 }
+
+// petPrefix builds a prefix holding registry state that no fragment describes.
+func petPrefix(t *testing.T, fragments bool) (internal.CellarFH, string) {
+	t.Helper()
+	cfh := mustPool(t)
+	runner := testutil.MakeRunner(t, cfh.Root, "11.18")
+
+	m := internal.NewManifest(cfh, "pet", runner)
+	m.Apps = []internal.ManifestApp{{Name: "PetApp", Path: "Applications/PetApp", Exe: "pet.exe"}}
+	if err := m.Save(filepath.Join(cfh.Manifests, "pet.toml")); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WriteFile(t, filepath.Join(cfh.Applications, "PetApp", "pet.exe"), "MZ")
+
+	prefix := filepath.Join(cfh.Prefixes, "pet")
+	testutil.MakePrefix(t, prefix)
+	testutil.WriteFile(t, filepath.Join(prefix, ".compose.lock"), "composed\n")
+	for _, h := range []struct{ name, file string }{
+		{"system", filepath.Join(prefix, "system.reg")},
+		{"user", filepath.Join(prefix, "user.reg")},
+	} {
+		testutil.Hive(t, h.file, `Software\PetApp`, map[string]string{"licence": `"abc"`})
+		testutil.WriteFile(t, filepath.Join(cfh.CacheBaseDir(), "pet."+h.name+".reg"), testutil.ReadFile(t, h.file))
+	}
+	if fragments {
+		testutil.Hive(t, filepath.Join(cfh.RegistryDir("PetApp"), "User.reg"),
+			`Software\PetApp`, map[string]string{"licence": `"abc"`})
+	}
+	return cfh, prefix
+}
+
+func TestRebuildRefusesAPetPrefix(t *testing.T) {
+	cfh, prefix := petPrefix(t, false)
+
+	err := Run(cfh, Options{Name: "pet", Rebuild: true})
+	if err == nil {
+		t.Fatal("rebuild of a pet prefix was allowed")
+	}
+	if !strings.Contains(err.Error(), "refusing to --rebuild") {
+		t.Fatalf("wrong error: %v", err)
+	}
+	if !strings.Contains(err.Error(), "--force") {
+		t.Errorf("the refusal should say how to override it: %v", err)
+	}
+	// the check must come before the removal, not after
+	if !internal.DirExists(prefix) {
+		t.Fatal("the prefix was deleted before the refusal")
+	}
+}
+
+func TestRebuildForceDiscardsAPetPrefix(t *testing.T) {
+	cfh, _ := petPrefix(t, false)
+
+	// no runner is installed in this pool, so compose fails at wineboot; what
+	// matters is that the drift gate did not stop it.
+	err := Run(cfh, Options{Name: "pet", Rebuild: true, Force: true})
+	if err != nil && strings.Contains(err.Error(), "refusing to --rebuild") {
+		t.Fatalf("--force did not override the gate: %v", err)
+	}
+}
+
+func TestRebuildAllowedWhenFragmentsCoverTheState(t *testing.T) {
+	cfh, _ := petPrefix(t, true)
+
+	err := Run(cfh, Options{Name: "pet", Rebuild: true})
+	if err != nil && strings.Contains(err.Error(), "refusing to --rebuild") {
+		t.Fatalf("a fully described prefix was refused: %v", err)
+	}
+}

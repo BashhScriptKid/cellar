@@ -274,6 +274,7 @@ func cmdCompose(cfh internal.CellarFH, args []string) error {
 	fs.BoolVar(dryRun, "n", false, "print actions, change nothing")
 	refresh := fs.Bool("refresh", false, "re-apply components/appdata and rewrite stamp")
 	rebuild := fs.Bool("rebuild", false, "remove and recreate the prefix first")
+	force := fs.Bool("force", false, "rebuild even if the prefix holds state no fragment describes")
 	parseVerbFlags(fs, args)
 
 	if fs.NArg() < 1 {
@@ -284,6 +285,7 @@ func cmdCompose(cfh internal.CellarFH, args []string) error {
 		DryRun:  *dryRun,
 		Refresh: *refresh,
 		Rebuild: *rebuild,
+		Force:   *force,
 	})
 }
 

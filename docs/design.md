@@ -224,8 +224,14 @@ fragment inside the given root — so seeding a one-key fragment into a real
 its own defaults that the prefix still booted and `verify` still passed. The loss
 was invisible until an app looked for state it had written directly into the
 prefix. `registry.Seed` is now a separate function, `registry merge --prune` is
-the explicit destructive variant, and nothing in `compose` calls it. A `--rebuild`
-still discards untracked prefix state, because rebuilding *is* reprojection.
+the explicit destructive variant, and nothing in `compose` calls it.
+
+A `--rebuild` still discards untracked prefix state, because rebuilding *is*
+reprojection — so it has to be asked for. `compose` runs the drift check first and
+refuses when a prefix holds state no fragment describes, unless `--force`; a
+prefix without a compose stamp counts as undescribed, because Cellar cannot know
+what a rebuild would cost there. This is the same measurement `cellar verify`
+reports, so the number is visible long before the flag is reached.
 
 Rules:
 

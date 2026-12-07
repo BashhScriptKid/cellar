@@ -18,6 +18,7 @@ type Options struct {
 	DryRun  bool
 	Refresh bool
 	Rebuild bool
+	Force   bool
 }
 
 // Run idempotently materializes a Wine prefix from its TOML manifest.
@@ -71,6 +72,15 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	// 1. Create or rebuild prefix
 	if opts.Rebuild {
 		if _, err := os.Lstat(prefix); err == nil {
+			// --rebuild re-runs wineboot and seeds fragments; it does not replay
+			// the baseline. State that no fragment describes is gone for good, so
+			// it has to be a decision rather than a consequence.
+			if !opts.Force {
+				if drift := internal.InspectDrift(cfh, m, prefix); drift.IsPet() {
+					return fmt.Errorf("refusing to --rebuild %s: %s\n  pass --force to discard it, or fold this state into a fragment first",
+						m.Prefix, strings.Join(drift.Reasons(), "; "))
+				}
+			}
 			fmt.Fprintf(os.Stderr, "compose: --rebuild: removing %s\n", prefix)
 			if opts.DryRun {
 				fmt.Fprintf(os.Stderr, "+ rm -rf %s\n", prefix)

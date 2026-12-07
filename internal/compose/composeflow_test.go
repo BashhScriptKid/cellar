@@ -104,10 +104,25 @@ func TestComposeRebuildDryRunPlansRemoval(t *testing.T) {
 	prefix := filepath.Join(cfh.Prefixes, "demo")
 	testutil.MakePrefix(t, prefix)
 
+	// A rebuild is only planned when the prefix is fully described: compose
+	// stamp, baselines, and a fragment for every declared app. Anything less is
+	// state nobody can restore, and --rebuild refuses it (see the pet tests).
+	testutil.WriteFile(t, filepath.Join(prefix, ".compose.lock"), "composed\n")
+	for _, h := range []struct{ name, file string }{
+		{"system", filepath.Join(prefix, "system.reg")},
+		{"user", filepath.Join(prefix, "user.reg")},
+	} {
+		testutil.WriteFile(t, filepath.Join(cfh.CacheBaseDir(), "demo."+h.name+".reg"), testutil.ReadFile(t, h.file))
+	}
+
 	m := internal.NewManifest(cfh, "demo", "System/Wine/11.18")
+	m.Apps = []internal.ManifestApp{{Name: "Demo", Path: "Applications/Demo", Exe: "demo.exe"}}
 	if err := m.Save(filepath.Join(cfh.Manifests, "demo.toml")); err != nil {
 		t.Fatal(err)
 	}
+	testutil.WriteFile(t, filepath.Join(cfh.Applications, "Demo", "demo.exe"), "MZ")
+	testutil.Hive(t, filepath.Join(cfh.RegistryDir("Demo"), "User.reg"),
+		`Software\Demo`, map[string]string{"v": `"1"`})
 
 	before := testutil.PoolSnapshot(t, cfh.Root)
 	var err error
