@@ -337,3 +337,66 @@ func TestUnknownSubcommandIsAnError(t *testing.T) {
 		t.Fatal("an unknown subcommand returned no error")
 	}
 }
+
+// runPlan builds a minimal composable pool and returns what `cellar run -n`
+// prints for it, so argument handling can be asserted without launching Wine.
+func runPlan(t *testing.T, runArgs ...string) string {
+	t.Helper()
+	cfh := internal.NewCellarFH(testutil.NewPool(t))
+	runner := testutil.MakeRunner(t, cfh.Root, "11.18-test")
+
+	m := internal.NewManifest(cfh, "p", runner)
+	m.Apps = []internal.ManifestApp{{Name: "Paint.NET", Path: "Applications/Paint.NET", Exe: "paintdotnet.exe", ProgramFiles: true}}
+	if err := m.Save(filepath.Join(cfh.Manifests, "p.toml")); err != nil {
+		t.Fatal(err)
+	}
+	testutil.MakePrefix(t, filepath.Join(cfh.Prefixes, "p"))
+
+	out := testutil.CaptureStdout(t, func() {
+		if err := dispatch(append([]string{"cellar", "run", "-n"}, runArgs...)); err != nil {
+			t.Fatalf("dispatch: %v", err)
+		}
+	})
+	return out
+}
+
+func TestRunSeparatorIsNotPassedToTheApp(t *testing.T) {
+	out := runPlan(t, "p", "Paint.NET", "--", "-foo", "--bar")
+	if !strings.Contains(out, "paintdotnet.exe -foo --bar") {
+		t.Errorf("app args wrong, want `paintdotnet.exe -foo --bar`:\n%s", out)
+	}
+	if strings.Contains(out, " -- -foo") {
+		t.Errorf("the -- separator was passed through to the app:\n%s", out)
+	}
+}
+
+func TestRunSeparatorBeforeAppName(t *testing.T) {
+	// nothing before the -- means "first app in the manifest", args still land
+	out := runPlan(t, "p", "--", "-x")
+	if !strings.Contains(out, "paintdotnet.exe -x") {
+		t.Errorf("want `paintdotnet.exe -x`:\n%s", out)
+	}
+}
+
+func TestRunKeepsArgsWithoutSeparator(t *testing.T) {
+	out := runPlan(t, "p", "Paint.NET", "-flaggy")
+	if !strings.Contains(out, "paintdotnet.exe -flaggy") {
+		t.Errorf("want `paintdotnet.exe -flaggy`:\n%s", out)
+	}
+}
+
+func TestRunSeparatorKeepsOrderAndDuplicates(t *testing.T) {
+	out := runPlan(t, "p", "Paint.NET", "-a", "--", "-b", "-a")
+	if !strings.Contains(out, "paintdotnet.exe -a -b -a") {
+		t.Errorf("want `paintdotnet.exe -a -b -a`:\n%s", out)
+	}
+}
+
+func TestRunDryRunFlagMustPrecedePositionals(t *testing.T) {
+	// documented wart: flags after the prefix belong to the app, so -n there is
+	// an app argument. Asserting it pins the behaviour rather than hiding it.
+	out := runPlan(t, "p", "Paint.NET", "-n")
+	if !strings.Contains(out, "paintdotnet.exe -n") {
+		t.Errorf("want `-n` forwarded to the app:\n%s", out)
+	}
+}

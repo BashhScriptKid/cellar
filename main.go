@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"Cellar/internal"
@@ -184,17 +185,28 @@ func cmdRun(cfh internal.CellarFH, args []string) error {
 	noOverlay := fs.Bool("no-overlay", false, "run directly against prefix without overlayfs")
 	_ = fs.Parse(args)
 
-	if fs.NArg() < 1 {
-		return fmt.Errorf("usage: cellar run [-n|--dry-run] [--no-overlay] <prefix> [app] [-- extra-args...]")
+	if len(fs.Args()) < 1 {
+		return fmt.Errorf("usage: cellar run [-n|--dry-run] [--no-overlay] <prefix> [app] [-- app-args...]")
 	}
+
+	// Options come first: the flag package stops at the first positional, so
+	// `cellar run <prefix> <app> -n` passes -n to the application rather than
+	// dry-running. An explicit "--" separates the prefix and app from arguments
+	// meant for the app; it is a separator here, not something the app receives.
+	positional := fs.Args()
+	var explicit []string
+	if i := slices.Index(positional, "--"); i >= 0 {
+		positional, explicit = positional[:i], positional[i+1:]
+	}
+
 	appName := ""
-	var extra []string
-	if fs.NArg() >= 2 {
-		appName = fs.Arg(1)
-		extra = fs.Args()[2:]
+	extra := explicit
+	if len(positional) >= 2 {
+		appName = positional[1]
+		extra = append(append([]string(nil), positional[2:]...), explicit...)
 	}
 	return run.Run(cfh, run.Options{
-		Name:      fs.Arg(0),
+		Name:      positional[0],
 		App:       appName,
 		Args:      extra,
 		DryRun:    *dryRun,

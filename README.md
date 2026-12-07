@@ -105,6 +105,12 @@ That means it can be validated (`cellar verify`), generated (`cellar import`), d
 
 Destructive commands (`sync`, `migrate-appdata`, `migrate`) **default to a dry run**; nothing changes without `--apply` or an explicit mode.
 
+Options always come before positional arguments — `cellar run -n paint` dry-runs, `cellar run paint -n` hands `-n` to the application — and everything after `--` goes to the app untouched:
+
+```sh
+cellar run paint Paint.NET -- -noSplash
+```
+
 ## Safety rules that are not negotiable
 
 - **The runtime is never deduplicated.** `*/lib/wine`, `*/lib32/wine`, `*/lib64/wine` are excluded from `sync`, because a hardlinked builtin lets a later `wineboot` write its own PE modules straight into the runner. That failure mode once cost a whole afternoon; the test suite now pins it.
