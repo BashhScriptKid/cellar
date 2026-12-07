@@ -118,6 +118,11 @@ func dispatch(argv []string) error {
 		return err
 	}
 
+	if len(cli.PassthroughFlags) > 0 && cli.Subcommand != "run" {
+		return fmt.Errorf("%s: unexpected argument(s) after --: %s",
+			cli.Subcommand, strings.Join(cli.PassthroughFlags, " "))
+	}
+
 	return runSubcommand(cfh, cli)
 }
 
@@ -153,6 +158,54 @@ func runSubcommand(cfh internal.CellarFH, cli ParsedCLI) error {
 	}
 }
 
+// parseVerbFlags parses arguments the way people write them: flags and
+// positionals in any order.
+//
+// Two things make this necessary. stdlib flag stops at the first positional, so
+// `import <path> --name x` silently dropped --name and generated a manifest
+// under the source's name; and the global scan in parseCLI takes every flag
+// before the verb as a *main* flag, so `import --name x <path>` was read as
+// "verb x" and answered with a usage line. Both turned a documented flag into a
+// no-op.
+//
+// `run` deliberately does not use this: there, arguments after the first
+// positional belong to the application, and `run <prefix> <app> -n` must forward
+// -n rather than dry-run.
+func parseVerbFlags(fs *flag.FlagSet, args []string) {
+	flags, positional := splitFlags(fs, args)
+	_ = fs.Parse(append(flags, positional...))
+}
+
+// splitFlags keeps flag values attached to their flags and preserves the order
+// within each group.
+func splitFlags(fs *flag.FlagSet, args []string) (flags, positional []string) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		// "-" is stdin, and "--" is a separator: both are positionals.
+		if arg == "-" || arg == "--" || !strings.HasPrefix(arg, "-") {
+			positional = append(positional, arg)
+			continue
+		}
+		flags = append(flags, arg)
+		name := strings.TrimLeft(arg, "-")
+		if strings.ContainsRune(name, '=') {
+			continue // --flag=value
+		}
+		f := fs.Lookup(name)
+		if f == nil {
+			continue // unknown: let Parse report it
+		}
+		if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+			continue
+		}
+		if i+1 < len(args) {
+			i++
+			flags = append(flags, args[i])
+		}
+	}
+	return flags, positional
+}
+
 func printUsage() {
 	fmt.Fprint(os.Stderr, `usage: cellar [--root <path>] <command> [options] [-- passthrough-args...]
 
@@ -176,7 +229,7 @@ func cmdNew(cfh internal.CellarFH, args []string) error {
 	fs := flag.NewFlagSet("new", flag.ExitOnError)
 	runner := fs.String("runner", "", "runner path relative to /Windows")
 	force := fs.Bool("force", false, "overwrite existing manifest")
-	_ = fs.Parse(args)
+	parseVerbFlags(fs, args)
 
 	if fs.NArg() < 1 {
 		return fmt.Errorf("usage: cellar new [--runner <rel>] [--force] <name>")
@@ -221,7 +274,7 @@ func cmdCompose(cfh internal.CellarFH, args []string) error {
 	fs.BoolVar(dryRun, "n", false, "print actions, change nothing")
 	refresh := fs.Bool("refresh", false, "re-apply components/appdata and rewrite stamp")
 	rebuild := fs.Bool("rebuild", false, "remove and recreate the prefix first")
-	_ = fs.Parse(args)
+	parseVerbFlags(fs, args)
 
 	if fs.NArg() < 1 {
 		return fmt.Errorf("usage: cellar compose [-n|--dry-run] [--refresh] [--rebuild] <name>")
@@ -273,7 +326,7 @@ func cmdStatus(cfh internal.CellarFH, args []string) error {
 	noSizes := fs.Bool("no-sizes", false, "skip calculating directory sizes")
 	appsView := fs.Bool("apps", false, "show installed applications view")
 	porcelain := fs.Bool("porcelain", false, "tab-separated records for scripts: name arch mode apps appdata size_bytes state runner")
-	_ = fs.Parse(args)
+	parseVerbFlags(fs, args)
 
 	return status.Run(cfh, status.Options{
 		Names:     fs.Args(),
@@ -289,7 +342,7 @@ func cmdVerify(cfh internal.CellarFH, args []string) error {
 	fs := flag.NewFlagSet("verify", flag.ExitOnError)
 	strict := fs.Bool("strict", false, "treat warnings as failures")
 	deep := fs.Bool("deep", false, "also scan each prefix for dangling symlinks")
-	_ = fs.Parse(args)
+	parseVerbFlags(fs, args)
 
 	return verify.Run(cfh, verify.Options{
 		Names:  fs.Args(),
@@ -323,7 +376,7 @@ func cmdSync(cfh internal.CellarFH, args []string) error {
 	minSize := fs.Int64("min-size", opts.MinSize, "ignore files smaller than N bytes")
 	extCSV := fs.String("extensions", strings.Join(cellarsync.DefaultExtensions, ","), "space/comma-separated extensions")
 
-	_ = fs.Parse(args)
+	parseVerbFlags(fs, args)
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected argument: %s", fs.Arg(0))
 	}
@@ -351,7 +404,7 @@ func cmdImport(cfh internal.CellarFH, args []string) error {
 	force := fs.Bool("force", false, "overwrite existing manifest")
 	dryRun := fs.Bool("dry-run", false, "print actions, change nothing")
 	fs.BoolVar(dryRun, "n", false, "print actions, change nothing")
-	_ = fs.Parse(args)
+	parseVerbFlags(fs, args)
 
 	if fs.NArg() < 1 {
 		return fmt.Errorf("usage: cellar import [--name <name>] [--move link|keep|delete] [--force] [-n] <prefix-path-or-name>")
@@ -372,7 +425,7 @@ func cmdMigrate(cfh internal.CellarFH, args []string) error {
 	mode := fs.String("mode", "link", "source handling after copy (link|keep|delete)")
 	dryRun := fs.Bool("dry-run", false, "print actions, change nothing")
 	fs.BoolVar(dryRun, "n", false, "print actions, change nothing")
-	_ = fs.Parse(args)
+	parseVerbFlags(fs, args)
 
 	if fs.NArg() < 2 {
 		return fmt.Errorf("usage: cellar migrate [--mode link|keep|delete] [-n] <src-prefix> <dest-name>")
@@ -394,7 +447,7 @@ func cmdMigrateAppData(cfh internal.CellarFH, args []string) error {
 	fs.Var(&only, "only", "migrate specific app name (repeatable)")
 	fs.Var(&exclude, "exclude", "exclude glob pattern (repeatable)")
 	fs.Var(&scopes, "scope", "scope to scan: local, roaming, program-data (repeatable)")
-	_ = fs.Parse(args)
+	parseVerbFlags(fs, args)
 
 	if fs.NArg() < 1 {
 		return fmt.Errorf("usage: cellar migrate-appdata [options] <prefix>")
@@ -439,7 +492,7 @@ func cmdRegistry(args []string) error {
 	case "canon":
 		fs := flag.NewFlagSet("registry canon", flag.ExitOnError)
 		out := fs.String("out", "", "output file (default stdout)")
-		_ = fs.Parse(args[1:])
+		parseVerbFlags(fs, args[1:])
 		if fs.NArg() < 1 {
 			return fmt.Errorf("usage: cellar registry canon [--out <path>] <file>")
 		}
@@ -459,7 +512,7 @@ func cmdRegistry(args []string) error {
 		var rootSpecs multiFlag
 		fs.Var(&rootSpecs, "root", "registry root e.g. HKLM/Software/App (repeatable)")
 		limit := fs.Int("limit", 20, "max items to print per category")
-		_ = fs.Parse(args[1:])
+		parseVerbFlags(fs, args[1:])
 		if fs.NArg() < 2 {
 			return fmt.Errorf("usage: cellar registry diff --root <HKLM/...> <a> <b>")
 		}
@@ -500,7 +553,7 @@ func cmdRegistry(args []string) error {
 		out := fs.String("out", "", "output fragment path")
 		var rootSpecs multiFlag
 		fs.Var(&rootSpecs, "root", "registry root (repeatable)")
-		_ = fs.Parse(args[1:])
+		parseVerbFlags(fs, args[1:])
 		if *baselinePath == "" || *currentPath == "" {
 			return fmt.Errorf("usage: cellar registry fold --baseline <path> --current <path> --root <HKLM/...> [--out <path>]")
 		}
@@ -529,7 +582,7 @@ func cmdRegistry(args []string) error {
 		apply := fs.Bool("apply", false, "write changes to prefix hive")
 		var rootSpecs multiFlag
 		fs.Var(&rootSpecs, "root", "registry root (repeatable)")
-		_ = fs.Parse(args[1:])
+		parseVerbFlags(fs, args[1:])
 		if fs.NArg() < 2 {
 			return fmt.Errorf("usage: cellar registry merge --root <HKLM/...> [--apply] <fragment> <prefix.reg>")
 		}
@@ -574,7 +627,7 @@ func cmdRegistry(args []string) error {
 		fragPath := fs.String("fragment", "", "app fragment to update")
 		var ignores multiFlag
 		fs.Var(&ignores, "ignore", "subtree to ignore (repeatable)")
-		_ = fs.Parse(args[1:])
+		parseVerbFlags(fs, args[1:])
 		if *basePath == "" || *curPath == "" || *fragPath == "" {
 			return fmt.Errorf("usage: cellar registry absorb --base <path> --current <path> --fragment <path> [--ignore <subtree>]")
 		}

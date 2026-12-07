@@ -129,10 +129,10 @@ func inspectPrefix(cfh internal.CellarFH, dir, name string, opts ImportOptions) 
 		runner = internal.GetDefaultWineRuntime(cfh.System)
 	}
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = cfh.User
-	}
+	// The pool's own home, as NewManifest uses. Binding the host home here gave
+	// an imported prefix a different HOME from a scaffolded one, which no
+	// manifest in the pool would have shown.
+	home := cfh.User
 
 	m := internal.Manifest{
 		Prefix:    name,

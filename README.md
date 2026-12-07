@@ -105,7 +105,7 @@ That means it can be validated (`cellar verify`), generated (`cellar import`), d
 
 Destructive commands (`sync`, `migrate-appdata`, `migrate`) **default to a dry run**; nothing changes without `--apply` or an explicit mode.
 
-Options always come before positional arguments — `cellar run -n paint` dry-runs, `cellar run paint -n` hands `-n` to the application — and everything after `--` goes to the app untouched:
+Options and arguments can be written in either order — `cellar new paint --runner …` and `cellar new --runner … paint` mean the same thing. `run` is the exception, because there the trailing arguments belong to the application: `cellar run -n paint` dry-runs, `cellar run paint -n` hands `-n` to the app, and everything after `--` goes to the app untouched:
 
 ```sh
 cellar run paint Paint.NET -- -noSplash

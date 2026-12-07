@@ -410,3 +410,47 @@ func mustPool(t *testing.T) internal.CellarFH {
 	}
 	return cfh
 }
+
+// Users write flags after the argument; stdlib flag stops at the first
+// positional, which used to drop them silently (a scaffolded manifest with
+// runner = ""). Both orders must produce the same manifest.
+func TestNewAcceptsFlagsInEitherOrder(t *testing.T) {
+	for _, args := range [][]string{
+		{"cellar", "new", "demo", "--runner", "System/Wine/x"},
+		{"cellar", "new", "--runner", "System/Wine/x", "demo"},
+	} {
+		cfh := mustPool(t)
+		if err := dispatch(args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		m, err := internal.LoadManifest(filepath.Join(cfh.Manifests, "demo.toml"))
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if m.Runner != "System/Wine/x" {
+			t.Errorf("%v wrote runner = %q", args, m.Runner)
+		}
+	}
+}
+
+func TestImportAcceptsFlagsAfterTheSource(t *testing.T) {
+	cfh := mustPool(t)
+	src := filepath.Join(cfh.Prefixes, "old")
+	testutil.MakePrefix(t, src)
+
+	if err := dispatch([]string{"cellar", "import", src, "--name", "copy", "--move", "keep"}); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if _, err := internal.LoadManifest(filepath.Join(cfh.Manifests, "copy.toml")); err != nil {
+		t.Fatalf("--name was not honoured: %v", err)
+	}
+}
+
+// A separator argument on a verb that has no application to run is a mistake,
+// not something to ignore.
+func TestStrayArgumentsAfterSeparatorAreRejected(t *testing.T) {
+	mustPool(t)
+	if err := dispatch([]string{"cellar", "verify", "p", "--", "oops"}); err == nil {
+		t.Fatal("verify accepted an argument after --")
+	}
+}
