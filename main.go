@@ -148,6 +148,8 @@ func runSubcommand(cfh internal.CellarFH, cli ParsedCLI) error {
 		return cmdMigrateAppData(cfh, cli.SubcommandFlags)
 	case "adopt":
 		return cmdAdopt(cfh, cli.SubcommandFlags)
+	case "profile":
+		return cmdProfile(cfh, cli.SubcommandFlags)
 	case "capture":
 		return cmdCapture(cfh, cli.SubcommandFlags)
 	case "migrate-core":
@@ -228,6 +230,7 @@ commands:
   migrate-core      move fold references out of Support/Cache into Support/Prefixes/Core
   capture           record what a prefix holds beyond its core, so --rebuild restores it
   adopt             run every extraction on a prefix, so it stops being a pet
+  profile           list or create the shared per-user personas (Profile/)
   registry          inspect, diff, fold, absorb, or merge Wine .reg hives
 `)
 }
@@ -429,6 +432,74 @@ func cmdImport(cfh internal.CellarFH, args []string) error {
 	})
 }
 
+// --- profile ---------------------------------------------------------------
+
+func cmdProfile(cfh internal.CellarFH, args []string) error {
+	if len(args) > 0 && args[0] == "new" {
+		fs := flag.NewFlagSet("profile new", flag.ExitOnError)
+		parseVerbFlags(fs, args[1:])
+		rest := fs.Args()
+		if len(rest) < 1 {
+			return fmt.Errorf("usage: cellar profile new <name> [dir...]")
+		}
+		name := rest[0]
+		root := cfh.SharedProfileDir(name)
+		for _, dir := range append([]string{"."}, rest[1:]...) {
+			if dir != "." && strings.ContainsAny(dir, "/\\") {
+				return fmt.Errorf("profile directory %q must be one name, not a path", dir)
+			}
+			if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+				return err
+			}
+		}
+		fmt.Printf("profile: %s at %s\n", name, root)
+		if len(rest) == 1 {
+			// Nothing presents until a directory with something in it exists.
+			fmt.Fprintf(os.Stderr, "profile: %q is empty; name the directories it should present, e.g. cellar profile new %s Documents %q\n",
+				name, name, "Saved Games")
+		}
+		return nil
+	}
+
+	fs := flag.NewFlagSet("profile", flag.ExitOnError)
+	porcelain := fs.Bool("porcelain", false, "one tab-separated record per persona and directory")
+	parseVerbFlags(fs, args)
+
+	profiles, err := migrate.ListSharedProfiles(cfh)
+	if err != nil {
+		return err
+	}
+
+	if *porcelain {
+		for _, p := range profiles {
+			if len(p.Dirs) == 0 {
+				fmt.Printf("%s\t-\t0\n", p.Name)
+				continue
+			}
+			for _, dir := range p.Dirs {
+				fmt.Printf("%s\t%s\t%d\n", p.Name, dir, internal.DirApparentSize(filepath.Join(cfh.SharedProfileDir(p.Name), dir)))
+			}
+		}
+		return nil
+	}
+
+	if len(profiles) == 0 {
+		fmt.Fprintf(os.Stderr, "profile: no shared profiles yet (cellar profile new <name> <dir>...)\n")
+		return nil
+	}
+	for _, p := range profiles {
+		fmt.Printf("%s\n", p.Name)
+		if len(p.Dirs) == 0 {
+			fmt.Printf("  (empty)\n")
+			continue
+		}
+		for _, dir := range p.Dirs {
+			fmt.Printf("  %-20s %s\n", dir, internal.FormatHumanSize(internal.DirApparentSize(filepath.Join(cfh.SharedProfileDir(p.Name), dir))))
+		}
+	}
+	return nil
+}
+
 // --- adopt -----------------------------------------------------------------
 
 // adoptable lists the steps in the order adopt runs them: files first, then the
@@ -444,6 +515,7 @@ func cmdAdopt(cfh internal.CellarFH, args []string) error {
 	var skip multiFlag
 	fs.Var(&skip, "skip", "step to leave out: apps, profile, fonts, libs, appdata, capture (repeatable)")
 	force := fs.Bool("force", false, "adopt a launcher-managed prefix too")
+	sharedProfile := fs.String("profile", "", "extract the home directories into a shared persona under /Windows/Profile/<name>")
 	parseVerbFlags(fs, args)
 
 	if fs.NArg() < 1 {
@@ -510,12 +582,31 @@ func cmdAdopt(cfh internal.CellarFH, args []string) error {
 				return err
 			}
 		}
+		wineUser, err := migrate.WineUser(prefixDir, m.WineUser)
+		if err != nil {
+			return err
+		}
 		if !skipped["profile"] {
+			// Joining a persona means one home for both: whatever this prefix already
+			// extracted moves into it rather than staying behind as a second copy.
+			if *sharedProfile != "" && !dryRun {
+				moved, err := migrate.MoveProfileDirs(cfh, name, wineUser, *sharedProfile, dryRun)
+				if err != nil {
+					return err
+				}
+				for _, dir := range moved {
+					fmt.Fprintf(os.Stderr, "adopt: %s: moved %s into profile %q\n", name, dir, *sharedProfile)
+				}
+			}
 			if _, err := migrate.Profile(cfh, migrate.ProfileOptions{
 				PrefixName: name, PrefixDir: prefixDir, DryRun: dryRun,
+				SharedName: *sharedProfile,
 			}); err != nil {
 				return err
 			}
+		}
+		if *sharedProfile != "" {
+			m.Profile = *sharedProfile
 		}
 		if !skipped["dosmaps"] {
 			devices := make(map[string]string, len(m.DOSDevices))
@@ -563,10 +654,6 @@ func cmdAdopt(cfh internal.CellarFH, args []string) error {
 			}); err != nil {
 				return err
 			}
-		}
-		wineUser, err := migrate.WineUser(prefixDir, m.WineUser)
-		if err != nil {
-			return err
 		}
 		if !skipped["cache"] {
 			if _, err := migrate.Cache(cfh, migrate.CacheOptions{

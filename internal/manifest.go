@@ -35,8 +35,12 @@ type Manifest struct {
 	// d = "Support/Prefixes/Mounts/games/games". c: and z: are Wine's, and the
 	// letters used by app_drive and unix_drive are refused.
 	DOSDevices map[string]string `toml:"dosdevices,omitempty"`
-	Apps       []ManifestApp     `toml:"apps,omitempty"`
-	AppData    []ManifestAppData `toml:"appdata,omitempty"`
+	// Profile names a shared %USERPROFILE% layer under /Windows/Profile/. Several
+	// prefixes can name the same one, which is the point: a save directory belongs
+	// to a persona, not to the prefix that happened to run the game first.
+	Profile string            `toml:"profile,omitempty"`
+	Apps    []ManifestApp     `toml:"apps,omitempty"`
+	AppData []ManifestAppData `toml:"appdata,omitempty"`
 }
 
 type ManifestApp struct {
@@ -145,6 +149,10 @@ func (m Manifest) Validate() error {
 		}
 	}
 
+	if m.Profile != "" && !profileNamePattern.MatchString(m.Profile) {
+		return fmt.Errorf("profile %q must be a name, not a path (letters, digits, . _ -)", m.Profile)
+	}
+
 	if err := m.validateAppDataPaths(); err != nil {
 		return err
 	}
@@ -173,8 +181,9 @@ func (m Manifest) Validate() error {
 }
 
 var (
-	mountAlias      = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-	driveDeviceName = regexp.MustCompile(`^(com|lpt)[1-9]$`)
+	mountAlias         = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	driveDeviceName    = regexp.MustCompile(`^(com|lpt)[1-9]$`)
+	profileNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 )
 
 // validAppName keeps an app name usable as the single path component it becomes

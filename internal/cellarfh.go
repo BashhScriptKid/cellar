@@ -35,6 +35,11 @@ type Layout struct {
 	Backup                        string
 	User                          string
 	Unix                          string
+	// Profile is the shared %USERPROFILE% layer: one directory per persona, so
+	// several prefixes can present the same Documents, Saved Games and dotfiles.
+	// It is deliberately not under Support/ — it is pool-wide payload, like
+	// Applications, not the state of any one prefix.
+	Profile string
 }
 
 func NewLayout(root string) Layout {
@@ -68,6 +73,7 @@ func NewLayout(root string) Layout {
 		Backup:                        filepath.Join(support, "Backup"),
 		User:                          filepath.Join(root, "User"),
 		Unix:                          filepath.Join(root, "Unix"),
+		Profile:                       filepath.Join(root, "Profile"),
 	}
 }
 
@@ -130,6 +136,11 @@ func (l Layout) LegacyCoreHive(prefixName, hive string) string {
 // CacheBaseDir is the legacy core directory. Kept for the migration.
 func (l Layout) CacheBaseDir() string {
 	return filepath.Join(l.SupportCaches, "Base")
+}
+
+// SharedProfileDir is the persona a prefix can borrow its home from.
+func (l Layout) SharedProfileDir(name string) string {
+	return filepath.Join(l.Profile, name)
 }
 
 // CacheDir holds the prefix's disposable state: temp directories and installer

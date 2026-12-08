@@ -17,6 +17,10 @@ type ProfileOptions struct {
 	PrefixDir    string
 	DryRun       bool
 	IncludeEmpty bool // by default, skip empty folders created by wineboot
+	// SharedName extracts into /Windows/Profile/<name>/ instead of the prefix's own
+	// Profile/<prefix>/<user>/, so the directories are shared from the start rather
+	// than moved there afterwards.
+	SharedName string
 }
 
 type ProfileResult struct {
@@ -44,6 +48,10 @@ func Profile(cfh internal.CellarFH, opts ProfileOptions) (ProfileResult, error) 
 	}
 
 	profileRoot := cfh.ProfileDir(opts.PrefixName)
+	shared := opts.SharedName != ""
+	if shared {
+		profileRoot = cfh.SharedProfileDir(opts.SharedName)
+	}
 
 	for _, u := range entries {
 		userName := u.Name()
@@ -94,13 +102,18 @@ func Profile(cfh internal.CellarFH, opts ProfileOptions) (ProfileResult, error) 
 			}
 
 			dst := filepath.Join(profileRoot, userName, dirName)
+			if shared {
+				// A persona is flat: the profile name says whose home this is, so the
+				// Windows account name adds nothing.
+				dst = filepath.Join(profileRoot, dirName)
+			}
 			if opts.DryRun {
 				fmt.Fprintf(os.Stderr, "+ move %s -> %s (symlink)\n", src, dst)
 				res.Moved = append(res.Moved, dirName)
 				continue
 			}
 
-			if err := os.MkdirAll(filepath.Join(profileRoot, userName), 0o755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 				return res, err
 			}
 

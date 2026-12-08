@@ -256,3 +256,103 @@ func TestProfileTakesEveryNonEmptyHomeDirectory(t *testing.T) {
 		}
 	}
 }
+
+// A persona is one home presented to any number of prefixes: the whole point is
+// that the second prefix sees what the first wrote.
+func TestSharedProfileIsOneHomeForManyPrefixes(t *testing.T) {
+	cfh := mustPool(t)
+	testutil.WriteFile(t, filepath.Join(cfh.SharedProfileDir("work"), "Documents/plan.txt"), "plan")
+
+	for _, name := range []string{"one", "two"} {
+		prefix := filepath.Join(cfh.Prefixes, name)
+		makeSkeleton(t, prefix)
+		res, err := LinkSharedProfile(cfh, SharedOptions{
+			PrefixName: name, PrefixDir: prefix, WineUser: "alice", ProfileName: "work",
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(res.Linked) != 1 || res.Linked[0] != "Documents" {
+			t.Fatalf("%s: linked %v", name, res.Linked)
+		}
+	}
+
+	// One target, so a save written through either prefix is the same file.
+	two := filepath.Join(cfh.Prefixes, "two", "drive_c/users/alice/Documents/plan.txt")
+	if got := testutil.ReadFile(t, two); got != "plan" {
+		t.Errorf("second prefix does not see the persona: %q", got)
+	}
+	testutil.WriteFile(t, two, "edited by two")
+	if got := testutil.ReadFile(t, filepath.Join(cfh.Prefixes, "one", "drive_c/users/alice/Documents/plan.txt")); got != "edited by two" {
+		t.Errorf("first prefix does not see the edit: %q", got)
+	}
+}
+
+func TestSharedProfileRefusesTwoHomesForOneDirectory(t *testing.T) {
+	cfh := mustPool(t)
+	prefix := filepath.Join(cfh.Prefixes, "pet")
+	makeSkeleton(t, prefix)
+	testutil.WriteFile(t, filepath.Join(cfh.SharedProfileDir("work"), "Documents/plan.txt"), "plan")
+	// The prefix already extracted Documents for itself.
+	testutil.WriteFile(t, filepath.Join(cfh.ProfileDir("pet"), "alice/Documents/own.txt"), "own")
+
+	res, err := LinkSharedProfile(cfh, SharedOptions{
+		PrefixName: "pet", PrefixDir: prefix, WineUser: "alice", ProfileName: "work",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Conflict) != 1 || !strings.Contains(res.Conflict[0], "Documents") {
+		t.Fatalf("conflicts = %v, want one about Documents", res.Conflict)
+	}
+	// It must not have linked anything for the conflicting directory either.
+	if info, err := os.Lstat(filepath.Join(prefix, "drive_c/users/alice/Documents")); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		t.Error("a conflicting directory was linked anyway")
+	}
+}
+
+func TestSharedProfileLeavesStateWrittenOutsideASession(t *testing.T) {
+	cfh := mustPool(t)
+	prefix := filepath.Join(cfh.Prefixes, "pet")
+	makeSkeleton(t, prefix)
+	testutil.WriteFile(t, filepath.Join(cfh.SharedProfileDir("work"), "Documents/plan.txt"), "plan")
+	testutil.WriteFile(t, filepath.Join(prefix, "drive_c/users/alice/Documents/local.txt"), "local")
+
+	res, err := LinkSharedProfile(cfh, SharedOptions{
+		PrefixName: "pet", PrefixDir: prefix, WineUser: "alice", ProfileName: "work",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Warned) != 1 {
+		t.Fatalf("warnings = %v, want one about Documents", res.Warned)
+	}
+	if got := testutil.ReadFile(t, filepath.Join(prefix, "drive_c/users/alice/Documents/local.txt")); got != "local" {
+		t.Errorf("the unlinked directory was disturbed: %q", got)
+	}
+}
+
+func TestMoveProfileDirsJoinsAPersona(t *testing.T) {
+	cfh := mustPool(t)
+	prefix := filepath.Join(cfh.Prefixes, "pet")
+	makeSkeleton(t, prefix)
+	testutil.WriteFile(t, filepath.Join(cfh.ProfileDir("pet"), "alice/Saved Games/slot1.sav"), "save")
+
+	moved, err := MoveProfileDirs(cfh, "pet", "alice", "work", false)
+	if err != nil {
+		t.Fatalf("MoveProfileDirs: %v", err)
+	}
+	if len(moved) != 1 || moved[0] != "Saved Games" {
+		t.Fatalf("moved = %v", moved)
+	}
+	if got := testutil.ReadFile(t, filepath.Join(cfh.SharedProfileDir("work"), "Saved Games/slot1.sav")); got != "save" {
+		t.Errorf("persona payload = %q", got)
+	}
+
+	// Refuses to merge into a persona that already presents the directory: two
+	// directories that mean the same thing is exactly what must not be merged.
+	testutil.WriteFile(t, filepath.Join(cfh.ProfileDir("pet"), "alice/Saved Games/other.sav"), "other")
+	if _, err := MoveProfileDirs(cfh, "pet", "alice", "work", false); err == nil {
+		t.Error("a second move into the same persona directory was accepted")
+	}
+}

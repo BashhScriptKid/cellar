@@ -587,3 +587,51 @@ func TestAdoptCapturesEverythingVerifyWouldReport(t *testing.T) {
 		t.Errorf("anomalies still loose: %v", report.Anomalies)
 	}
 }
+
+// `cellar adopt --profile` joins a persona: the directories move into it and the
+// manifest records the name, so a rebuild presents the same home.
+func TestAdoptCanJoinASharedProfile(t *testing.T) {
+	cfh, prefix := adoptFixture(t)
+	testutil.WriteFile(t, filepath.Join(prefix, "drive_c/users/bashh/Documents/plan.txt"), "plan")
+
+	if err := dispatch([]string{"cellar", "adopt", "--apply", "--profile", "work",
+		"--skip", "fonts", "--skip", "libs", "--skip", "appdata",
+		"--skip", "cache", "--skip", "anomalies", "--skip", "capture", "pet"}); err != nil {
+		t.Fatalf("adopt: %v", err)
+	}
+
+	if got := testutil.ReadFile(t, filepath.Join(cfh.SharedProfileDir("work"), "Documents/plan.txt")); got != "plan" {
+		t.Errorf("persona payload = %q", got)
+	}
+	if target, err := os.Readlink(filepath.Join(prefix, "drive_c/users/bashh/Documents")); err != nil {
+		t.Errorf("Documents not linked to the persona: %v", err)
+	} else if target != filepath.Join(cfh.SharedProfileDir("work"), "Documents") {
+		t.Errorf("Documents -> %q", target)
+	}
+
+	m, err := internal.LoadManifest(filepath.Join(cfh.Manifests, "pet.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Profile != "work" {
+		t.Errorf("manifest profile = %q, want work", m.Profile)
+	}
+	if report := internal.InspectDrift(cfh, m, prefix); len(report.ProfileIssues) != 0 {
+		t.Errorf("profile issues = %v", report.ProfileIssues)
+	}
+}
+
+func TestProfileVerbListsPersonas(t *testing.T) {
+	cfh := mustPool(t)
+	testutil.WriteFile(t, filepath.Join(cfh.SharedProfileDir("work"), "Documents/plan.txt"), "plan")
+
+	out := testutil.CaptureStdout(t, func() {
+		if err := dispatch([]string{"cellar", "profile", "--porcelain"}); err != nil {
+			t.Fatalf("profile: %v", err)
+		}
+	})
+	fields := strings.Split(strings.TrimSpace(out), "\t")
+	if len(fields) != 3 || fields[0] != "work" || fields[1] != "Documents" {
+		t.Errorf("porcelain record = %q, want work<TAB>Documents<TAB><bytes>", out)
+	}
+}

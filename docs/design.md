@@ -192,6 +192,47 @@ calling every prefix with dotnet installed a pet would make `--force` routine,
 and a warning you always ignore is worse than one you act on. The fix is a file
 baseline beside `core.toml`, and until that exists this stays a note.
 
+## Shared profiles: one home for many prefixes
+
+A save directory belongs to a persona, not to the prefix that happened to run the
+game first. `/Windows/Profile/<name>/` is that persona: a directory of home
+directories that any number of prefixes can present as their own `%USERPROFILE%`.
+
+```text
+/Windows/Profile/work/
+├── Documents/
+├── Saved Games/
+└── .config/            (cross-platform apps keep dotfiles in the home too)
+```
+
+A manifest names one with `profile = "work"`; compose links each directory inside
+it into `drive_c/users/<user>/`, and two prefixes naming the same persona point at
+the same files. That is the whole feature: `compose --rebuild` on either prefix
+changes nothing about them, and deleting a prefix takes none of them with it.
+
+Three rules make it safe to reason about.
+
+**The directory existing is the declaration.** As everywhere else in the pool, a
+directory under `Profile/<name>/` is presented; no manifest field lists them, and
+an empty directory counts, because an empty `Saved Games` is exactly what a new
+persona looks like and the first save must land in the pool.
+
+**One home per directory, or none.** If a prefix also extracted `Documents` for
+itself under `Support/Prefixes/Profile/<prefix>/`, compose refuses to run and
+names both paths. Two links to one path is two sources of truth, and the failure
+mode is silent: whichever wrote last wins and the other copy rots. `cellar adopt
+--profile work` avoids the situation by moving the prefix's own extraction into
+the persona instead of leaving a second copy behind.
+
+**State written outside a session is never deleted to make a link.** If
+`drive_c/users/<user>/Documents` is a real non-empty directory, compose warns and
+leaves it. That is the same call `LinkProfile` makes, for the same reason.
+
+`Profile/` sits at the top level rather than under `Support/` because it is
+pool-wide payload like `Applications/`, not the state of one prefix: nothing under
+`Support/` is expected to outlive the prefix that owns it, and a persona is
+exactly the thing that does.
+
 ## Adopting a prefix that existed before Cellar
 
 `cellar adopt <prefix>` runs the whole extraction chain — apps out of `Program

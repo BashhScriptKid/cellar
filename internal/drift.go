@@ -21,7 +21,10 @@ type DriftReport struct {
 	UnexternalizedProfile []string
 	UnexternalizedCache   []string
 	Anomalies             []string
-	LooseDLLs             []string
+	// ProfileIssues describe a shared persona that cannot do its job: missing,
+	// empty, or claiming a directory the prefix already extracted itself.
+	ProfileIssues []string
+	LooseDLLs     []string
 }
 
 // IsPet returns true if the report indicates the prefix has untracked state.
@@ -38,7 +41,7 @@ func (d DriftReport) IsPet() bool {
 	// or without fragments: capture exists to drive drift to zero, and counting
 	// fragments separately made a pristine prefix look like a pet.
 	return !d.HasBaseline || !d.CoreTrusted ||
-		d.UntrackedKeys > 0 || d.UntrackedValues > 0 ||
+		d.UntrackedKeys > 0 || d.UntrackedValues > 0 || len(d.ProfileIssues) > 0 ||
 		len(d.UnlinkedAppData) > 0 || len(d.UnexternalizedProfile) > 0 ||
 		len(d.UnexternalizedCache) > 0 || len(d.Anomalies) > 0
 }
@@ -80,6 +83,9 @@ func (d DriftReport) Reasons() []string {
 	// Reported but not a blocker: the pool records no file baseline, so there is
 	// no way to tell an installer's DLL from one a component install put there.
 	// Saying "pet" for all of them would make --force routine, which is worse.
+	for _, issue := range d.ProfileIssues {
+		reasons = append(reasons, issue)
+	}
 	if len(d.LooseDLLs) > 0 {
 		shown := d.LooseDLLs
 		suffix := ""
@@ -105,6 +111,7 @@ func InspectDrift(cfh CellarFH, m Manifest, prefixDir string) DriftReport {
 		report.UnexternalizedProfile = scanUnexternalizedProfile(prefixDir)
 		report.UnexternalizedCache = scanUnexternalizedCache(prefixDir)
 		report.Anomalies = scanAnomalies(prefixDir)
+		report.ProfileIssues = scanProfileIssues(cfh, m, prefixDir)
 		report.LooseDLLs = scanLooseDLLs(cfh, m, prefixDir)
 	}
 
@@ -376,4 +383,48 @@ func scanLooseDLLs(cfh CellarFH, m Manifest, prefixDir string) []string {
 	}
 	slices.Sort(loose)
 	return loose
+}
+
+// scanProfileIssues checks the shared persona a prefix names: a persona with
+// nothing in it presents nothing, and a persona that claims a directory the
+// prefix extracted itself is two homes for one path — compose refuses it, so
+// verify has to say it first.
+func scanProfileIssues(cfh CellarFH, m Manifest, prefixDir string) []string {
+	if m.Profile == "" {
+		return nil
+	}
+	root := cfh.SharedProfileDir(m.Profile)
+	if _, err := os.Stat(root); err != nil {
+		return []string{fmt.Sprintf("profile %q does not exist (%s): nothing will be presented", m.Profile, root)}
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return []string{fmt.Sprintf("profile %q cannot be read: %v", m.Profile, err)}
+	}
+
+	var issues []string
+	for _, e := range entries {
+		if e.Type()&os.ModeSymlink != 0 || !e.IsDir() {
+			continue
+		}
+		empty, emptyErr := DirIsEmpty(filepath.Join(root, e.Name()))
+		if emptyErr != nil || empty {
+			continue
+		}
+		// A prefix-local extraction of a directory the persona also presents.
+		if users, err := os.ReadDir(filepath.Join(prefixDir, "drive_c/users")); err == nil {
+			for _, u := range users {
+				if !u.IsDir() {
+					continue
+				}
+				ownDir := filepath.Join(cfh.ProfileDir(filepath.Base(prefixDir)), u.Name(), e.Name())
+				if FileExists(ownDir) {
+					issues = append(issues, fmt.Sprintf(
+						"profile %q presents %s but this prefix also has its own (%s): compose will refuse until one is removed",
+						m.Profile, e.Name(), ownDir))
+				}
+			}
+		}
+	}
+	return issues
 }

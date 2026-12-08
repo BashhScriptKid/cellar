@@ -186,6 +186,28 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	if err := migrate.LinkCache(cfh, m.Prefix, prefix, resolveComposeUser(m.WineUser), opts.DryRun); err != nil {
 		return err
 	}
+	// A shared persona is deliberately last among the home links: if the prefix
+	// also extracted one of these directories itself, that is two homes for one
+	// path, and compose says so instead of picking a winner.
+	if m.Profile != "" {
+		res, err := migrate.LinkSharedProfile(cfh, migrate.SharedOptions{
+			PrefixName:  m.Prefix,
+			PrefixDir:   prefix,
+			WineUser:    resolveComposeUser(m.WineUser),
+			ProfileName: m.Profile,
+			DryRun:      opts.DryRun,
+		})
+		if err != nil {
+			return err
+		}
+		for _, warning := range res.Warned {
+			fmt.Fprintf(os.Stderr, "compose: WARN %s\n", warning)
+		}
+		if len(res.Conflict) > 0 {
+			return fmt.Errorf("profile %q conflicts with this prefix's own extraction: %s",
+				m.Profile, strings.Join(res.Conflict, "; "))
+		}
+	}
 	if err := migrate.LinkAnomalies(cfh, m.Prefix, prefix, opts.DryRun); err != nil {
 		return err
 	}
