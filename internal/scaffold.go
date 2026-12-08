@@ -272,11 +272,3 @@ func isWindowsConfigFile(name string) bool {
 	_, ok := windowsConfigExts[strings.ToLower(filepath.Ext(name))]
 	return ok
 }
-
-// IsWineOwnedPath reports a drive_c path inside windows/. Wine and the component
-// installers own that tree and recreate what they need, so its leftovers are
-// reported but never block a rebuild — unlike a path an app invented elsewhere.
-func IsWineOwnedPath(rel string) bool {
-	parts := strings.Split(filepath.ToSlash(rel), "/")
-	return len(parts) > 0 && strings.EqualFold(parts[0], "windows")
-}

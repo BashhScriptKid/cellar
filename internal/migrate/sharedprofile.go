@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 
 	"Cellar/internal"
 )
@@ -206,12 +205,4 @@ func MoveProfileDirs(cfh internal.CellarFH, prefixName, wineUser, profileName st
 		moved = append(moved, e.Name())
 	}
 	return moved, nil
-}
-
-// profileNameValid reports a persona name usable as one path component.
-func profileNameValid(name string) bool {
-	if name == "" || strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
-		return false
-	}
-	return true
 }

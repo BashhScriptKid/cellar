@@ -1,6 +1,7 @@
 package verify
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -417,5 +418,43 @@ func TestVerifyReportsUnexternalizedLocalLow(t *testing.T) {
 	})
 	if !strings.Contains(out, "LocalLow/SomeGame") {
 		t.Errorf("LocalLow was not reported as unexternalized:\n%s", out)
+	}
+}
+
+// The winetricks check is a warning-only path that no fixture reached: a verb with
+// no cached payload is exactly the silent install failure it exists to catch.
+func TestWinetricksRecipeWarnsAboutMissingVerbs(t *testing.T) {
+	dir := t.TempDir()
+	testutil.WriteFile(t, filepath.Join(dir, "winetricks.verb"), "corefonts\ndotnet48\n# a comment\n\n")
+
+	var warnings []string
+	warn := func(format string, args ...any) {
+		warnings = append(warnings, strings.TrimSpace(fmt.Sprintf(format, args...)))
+	}
+
+	// No cache directory for either verb yet.
+	verifyWinetricksRecipe("Winetricks", "System/Winetricks", dir, "corefonts\ndotnet48\n", warn)
+	if len(warnings) != 2 {
+		t.Fatalf("warnings = %v, want one per verb", warnings)
+	}
+	for _, w := range warnings {
+		if !strings.Contains(w, "cache missing/empty") {
+			t.Errorf("warning does not say what is wrong: %q", w)
+		}
+	}
+
+	// Give one verb a cached payload: only the other is reported.
+	testutil.WriteFile(t, filepath.Join(dir, "corefonts", "arial32.exe"), "MZ")
+	warnings = nil
+	verifyWinetricksRecipe("Winetricks", "System/Winetricks", dir, "corefonts\ndotnet48\n", warn)
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "dotnet48") {
+		t.Errorf("warnings = %v, want just dotnet48", warnings)
+	}
+
+	// A file with no verbs at all is its own warning.
+	warnings = nil
+	verifyWinetricksRecipe("Winetricks", "System/Winetricks", dir, "\n# nothing but comments\n", warn)
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "empty winetricks.verb") {
+		t.Errorf("warnings = %v, want the empty-recipe warning", warnings)
 	}
 }

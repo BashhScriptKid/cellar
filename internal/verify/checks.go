@@ -1,7 +1,6 @@
 package verify
 
 import (
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,43 +49,6 @@ func dirHasFiles(dir string) bool {
 	}
 	for _, e := range entries {
 		if !e.IsDir() {
-			return true
-		}
-	}
-	return false
-}
-
-func hasMSIWithinDepth2(root string) bool {
-	found := false
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		rel, _ := filepath.Rel(root, path)
-		depth := strings.Count(rel, string(filepath.Separator))
-		if d.IsDir() && depth >= 2 {
-			return filepath.SkipDir
-		}
-		if !d.IsDir() && strings.EqualFold(filepath.Ext(d.Name()), ".msi") {
-			found = true
-			return filepath.SkipAll
-		}
-		return nil
-	})
-	return found
-}
-
-func hasFontFiles(dir string) bool {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		ext := strings.ToLower(filepath.Ext(e.Name()))
-		if ext == ".ttf" || ext == ".otf" {
 			return true
 		}
 	}
