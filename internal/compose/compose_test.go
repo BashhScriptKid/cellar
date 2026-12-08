@@ -515,3 +515,21 @@ func TestDisableMonoPromptsDryRunChangesNothing(t *testing.T) {
 		t.Error("a dry run changed the hive")
 	}
 }
+
+// A prefix that already has an opinion about mscoree keeps it: `*mscoree=native`
+// means an installed .NET Framework answers for it, and overwriting that would
+// break every .NET app in the prefix.
+func TestDisableMonoPromptsLeavesAnExistingOverrideAlone(t *testing.T) {
+	prefix := t.TempDir()
+	testutil.Hive(t, filepath.Join(prefix, "user.reg"), `Software\Wine\DllOverrides`, map[string]string{
+		"*mscoree": `"native"`,
+	})
+	before := testutil.ReadFile(t, filepath.Join(prefix, "user.reg"))
+
+	if err := disableMonoPrompts(prefix, false); err != nil {
+		t.Fatalf("disableMonoPrompts: %v", err)
+	}
+	if after := testutil.ReadFile(t, filepath.Join(prefix, "user.reg")); after != before {
+		t.Errorf("a prefix with an existing mscoree override was changed:\n%s", after)
+	}
+}

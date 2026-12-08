@@ -180,7 +180,11 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	// Written by editing the user hive rather than by running `reg add`: this is
 	// the same additive seed the rest of the pool uses, it needs no Wine, and it
 	// cannot half-succeed.
-	if m.Mono == "" {
+	//
+	// Only when nothing else wants mscoree: a prefix with .NET installed has
+	// `*mscoree=native` here and must keep it, and a prefix that declares mono is
+	// not asking this question at all.
+	if m.Mono == "" && m.Dotnet == "" {
 		if err := disableMonoPrompts(prefix, opts.DryRun); err != nil {
 			return err
 		}
@@ -371,6 +375,14 @@ func linkAppDataEntries(cfh internal.CellarFH, prefix, userDir string, m interna
 // disableMonoPrompts writes the two DLL overrides that stop Wine asking whether to
 // install Mono and Gecko, into the prefix's own user hive.
 func disableMonoPrompts(prefix string, dryRun bool) error {
+	// A prefix that already has an opinion keeps it: `*mscoree=native` means an
+	// installed .NET Framework answers for mscoree, and disabling it would break
+	// every .NET app in the prefix.
+	if hasDLLOverride(filepath.Join(prefix, "user.reg"), "mscoree") ||
+		hasDLLOverride(filepath.Join(prefix, "user.reg"), "mshtml") {
+		return nil
+	}
+
 	const fragment = `WINE REGISTRY Version 2
 ;; Cellar: this prefix does not use Wine Mono or Gecko, and says so, so that Wine
 ;; does not offer to download them the next time anything opens it.
@@ -395,6 +407,28 @@ func disableMonoPrompts(prefix string, dryRun bool) error {
 		return fmt.Errorf("record that this prefix has no Mono: %w", err)
 	}
 	return nil
+}
+
+// hasDLLOverride reports whether the hive already sets an override for a module,
+// under its own name or as the all-apps `*module` form.
+func hasDLLOverride(hive, module string) bool {
+	parsed, err := registry.ParseFile(hive)
+	if err != nil {
+		return false
+	}
+	for path, key := range parsed.Keys {
+		// Hive paths carry a root prefix (HKU\, HKCU\, or a leading separator),
+		// so the check is on the tail, not the whole path.
+		if !strings.HasSuffix(strings.TrimPrefix(path, `\`), `Software\Wine\DllOverrides`) {
+			continue
+		}
+		for name := range key.Values {
+			if name == module || name == "*"+module {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func seedPrefixFragment(cfh internal.CellarFH, prefix string, m internal.Manifest, dryRun bool) error {
