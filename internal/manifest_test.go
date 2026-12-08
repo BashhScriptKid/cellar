@@ -145,7 +145,7 @@ func TestManifestSaveIsAtomicAndRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	if len(back.Apps) != 1 || back.Apps[0].Name != "Editor" || !back.Apps[0].ProgramFiles {
+	if len(back.Apps) != 1 || back.Apps[0].Name != "Editor" || back.Apps[0].Parent != "Program Files" {
 		t.Errorf("apps did not round-trip: %+v", back.Apps)
 	}
 	if len(back.AppData) != 1 || back.AppData[0].Local != "Internal/Editor" {

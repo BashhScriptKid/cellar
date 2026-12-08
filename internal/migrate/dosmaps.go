@@ -12,6 +12,9 @@ import (
 type DOSMapsOptions struct {
 	PrefixDir string
 	DryRun    bool
+	// Ignore lists device letters the caller generates itself (compose's app and
+	// unix drives), so they are not discovered again as if an installer made them.
+	Ignore []string
 }
 
 type DOSMapEntry struct {
@@ -58,12 +61,20 @@ func DOSMaps(opts DOSMapsOptions) (DOSMapsResult, error) {
 		absPrefix = opts.PrefixDir
 	}
 
+	ignored := make(map[string]bool, len(opts.Ignore))
+	for _, key := range opts.Ignore {
+		ignored[strings.ToLower(strings.TrimSuffix(key, ":"))] = true
+	}
+
 	for _, entry := range dirEntries {
 		rawName := entry.Name()
 		lower := strings.ToLower(rawName)
 
 		// Skip Wine's standard drive_c and host root mappings.
 		if lower == "c:" || lower == "z:" {
+			continue
+		}
+		if ignored[strings.TrimSuffix(lower, ":")] {
 			continue
 		}
 

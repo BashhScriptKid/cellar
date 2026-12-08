@@ -40,10 +40,15 @@ type Manifest struct {
 }
 
 type ManifestApp struct {
-	Name         string `toml:"name"`
-	Path         string `toml:"path"`
-	Exe          string `toml:"exe"`
-	ProgramFiles bool   `toml:"program_files,omitempty"`
+	Name string `toml:"name"`
+	Path string `toml:"path"`
+	Exe  string `toml:"exe"`
+	// Parent is where the payload hangs inside drive_c: "Program Files",
+	// "Program Files (x86)", "Games", or "." for the drive root. Empty means the
+	// payload is not a drive_c directory app at all and needs no link.
+	Parent string `toml:"parent,omitempty"`
+	// ProgramFiles is the pre-Parent spelling; read, then folded into Parent.
+	ProgramFiles bool `toml:"program_files,omitempty"`
 }
 
 type ManifestAppData struct {
@@ -129,6 +134,17 @@ func (m Manifest) Validate() error {
 		strings.ToLower(m.AppDrive):  "app_drive",
 		strings.ToLower(m.UnixDrive): "unix_drive",
 	}
+	for i := range m.Apps {
+		// Fold the legacy boolean, so one fact has one spelling in memory.
+		if m.Apps[i].Parent != "" && m.Apps[i].ProgramFiles {
+			return fmt.Errorf("app %q sets both parent and program_files", m.Apps[i].Name)
+		}
+		if m.Apps[i].Parent == "" && m.Apps[i].ProgramFiles {
+			m.Apps[i].Parent = "Program Files"
+			m.Apps[i].ProgramFiles = false
+		}
+	}
+
 	if err := m.validateAppDataPaths(); err != nil {
 		return err
 	}
@@ -202,6 +218,11 @@ func (m Manifest) validateAppDataPaths() error {
 	for _, app := range m.Apps {
 		if app.Name == "" {
 			return fmt.Errorf("apps entry with no name")
+		}
+		if app.Parent != "" && app.Parent != "." {
+			if filepath.IsAbs(app.Parent) || filepath.Clean(app.Parent) != app.Parent || strings.HasPrefix(app.Parent, "..") {
+				return fmt.Errorf("app %q: parent %q must be a clean path inside drive_c", app.Name, app.Parent)
+			}
 		}
 		if err := validAppName(app.Name); err != nil {
 			return err

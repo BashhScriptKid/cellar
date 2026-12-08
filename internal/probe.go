@@ -144,17 +144,11 @@ func DetectApps(cfh CellarFH, dir string) []ManifestApp {
 		}
 		seen[name] = true
 		tgt := filepath.Join(cfh.Root, rel)
-		pf := false
-		if pfTgt, ok := ResolveSymlinkTarget(filepath.Join(dir, "drive_c/Program Files", name)); ok {
-			if realTgt, err := filepath.EvalSymlinks(tgt); err == nil && pfTgt == realTgt {
-				pf = true
-			}
-		}
 		apps = append(apps, ManifestApp{
-			Name:         name,
-			Path:         filepath.ToSlash(rel),
-			Exe:          inferExe(tgt, name),
-			ProgramFiles: pf,
+			Name:   name,
+			Path:   filepath.ToSlash(rel),
+			Exe:    inferExe(tgt, name),
+			Parent: detectAppParent(dir, name, tgt),
 		})
 	}
 
@@ -164,7 +158,7 @@ func DetectApps(cfh CellarFH, dir string) []ManifestApp {
 		}
 	}
 
-	for _, sub := range []string{"drive_c", "drive_c/Program Files"} {
+	for _, sub := range []string{"drive_c", "drive_c/Program Files", "drive_c/Program Files (x86)"} {
 		entries, _ := os.ReadDir(filepath.Join(dir, sub))
 		for _, e := range entries {
 			tgt, ok := ResolveSymlinkTarget(filepath.Join(dir, sub, e.Name()))
@@ -187,6 +181,20 @@ func DetectApps(cfh CellarFH, dir string) []ManifestApp {
 	}
 
 	return apps
+}
+
+// detectAppParent reports which drive_c directory the payload is linked into, so
+// compose knows where to link it back. "." is the drive root: apps that install
+// to C:\Games\ or their own vendor directory.
+func detectAppParent(prefixDir, name, target string) string {
+	candidates := []string{"Program Files", "Program Files (x86)", "."}
+	for _, parent := range candidates {
+		linkPath := filepath.Join(prefixDir, "drive_c", parent, name)
+		if linked, ok := ResolveSymlinkTarget(linkPath); ok && linked == target {
+			return parent
+		}
+	}
+	return ""
 }
 
 func inferExe(dir, app string) string {

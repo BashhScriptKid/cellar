@@ -20,11 +20,29 @@ var wineBuiltinProgramDirs = map[string]struct{}{
 	"Common Files":          {},
 	"Internet Explorer":     {},
 	"MSBuild":               {},
+	"Microsoft.NET":         {}, // the dotnet/mono component install, not an app
 	"Reference Assemblies":  {},
 	"Uninstall Information": {},
 	"Windows Defender":      {},
 	"Windows Media Player":  {},
 	"Windows NT":            {},
+}
+
+// driveCRoot marks the pass that looks directly under drive_c, where installers
+// that ignore Program Files put themselves: C:\Games\, C:\GOG Games\,
+// C:\<Vendor>\ and friends.
+const driveCRoot = "."
+
+// driveCRootReserved is what the drive root holds that is not an app payload.
+var driveCRootReserved = map[string]struct{}{
+	"windows":                   {},
+	"users":                     {},
+	"programdata":               {},
+	"program files":             {},
+	"program files (x86)":       {},
+	"$recycle.bin":              {},
+	"system volume information": {},
+	"recycler":                  {},
 }
 
 type ApplicationsOptions struct {
@@ -74,10 +92,15 @@ func Applications(cfh internal.CellarFH, opts ApplicationsOptions) (Applications
 
 	onlySet := toLowerSet(opts.Only)
 	excludeSet := toLowerSet(opts.Exclude)
+	// wineBuiltinProgramDirs is written the way Windows spells these, so the
+	// lookup has to lower it too — comparing "Common Files" to "common files"
+	// never matched and compose's own directories were extracted as apps.
+	builtinSet := toLowerSet(keysOf(wineBuiltinProgramDirs))
 
 	programRoots := []string{
 		"Program Files",
 		"Program Files (x86)",
+		driveCRoot,
 	}
 
 	for _, progDir := range programRoots {
@@ -94,8 +117,15 @@ func Applications(cfh internal.CellarFH, opts ApplicationsOptions) (Applications
 			name := entry.Name()
 			lower := strings.ToLower(name)
 
-			if _, builtin := wineBuiltinProgramDirs[lower]; builtin {
+			if _, builtin := builtinSet[lower]; builtin {
 				continue
+			}
+			// The drive root also holds the prefix's own scaffolding, and a few
+			// directories that belong to Wine or to another rule.
+			if progDir == driveCRoot {
+				if _, reserved := driveCRootReserved[lower]; reserved {
+					continue
+				}
 			}
 			if len(onlySet) > 0 {
 				if _, ok := onlySet[lower]; !ok {
@@ -195,6 +225,14 @@ func resolveCanonicalAppName(cfh internal.CellarFH, rawName string) string {
 		}
 	}
 	return rawName
+}
+
+func keysOf(m map[string]struct{}) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }
 
 func toLowerSet(items []string) map[string]struct{} {

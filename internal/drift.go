@@ -16,6 +16,12 @@ type DriftReport struct {
 	UntrackedKeys   int
 	UntrackedValues int
 	UnlinkedAppData []string
+	// State that exists in drive_c and not in the pool, so a rebuild would take
+	// it away without a word.
+	UnexternalizedProfile []string
+	UnexternalizedCache   []string
+	Anomalies             []string
+	LooseDLLs             []string
 }
 
 // IsPet returns true if the report indicates the prefix has untracked state.
@@ -33,7 +39,8 @@ func (d DriftReport) IsPet() bool {
 	// fragments separately made a pristine prefix look like a pet.
 	return !d.HasBaseline || !d.CoreTrusted ||
 		d.UntrackedKeys > 0 || d.UntrackedValues > 0 ||
-		len(d.UnlinkedAppData) > 0
+		len(d.UnlinkedAppData) > 0 || len(d.UnexternalizedProfile) > 0 ||
+		len(d.UnexternalizedCache) > 0 || len(d.Anomalies) > 0
 }
 
 func (d DriftReport) Reasons() []string {
@@ -47,16 +54,41 @@ func (d DriftReport) Reasons() []string {
 		reasons = append(reasons, fmt.Sprintf("%d keys and %d values written outside a session since the last compose, which no fold will ever capture",
 			d.UntrackedKeys, d.UntrackedValues))
 	}
-	if len(d.UnlinkedAppData) > 0 {
-		// Name them: a count tells you something is wrong, the names tell you what.
-		shown := d.UnlinkedAppData
+	// Name them: a count tells you something is wrong, the names tell you what.
+	for _, group := range []struct {
+		what  string
+		items []string
+		hint  string
+	}{
+		{"AppData directories", d.UnlinkedAppData, "migrate-appdata"},
+		{"profile directories", d.UnexternalizedProfile, "adopt"},
+		{"cache directories", d.UnexternalizedCache, "adopt"},
+		{"unclaimed drive_c paths", d.Anomalies, "adopt"},
+	} {
+		if len(group.items) == 0 {
+			continue
+		}
+		shown := group.items
 		suffix := ""
 		if len(shown) > 3 {
 			shown = shown[:3]
-			suffix = fmt.Sprintf(", and %d more", len(d.UnlinkedAppData)-3)
+			suffix = fmt.Sprintf(", and %d more", len(group.items)-3)
 		}
-		reasons = append(reasons, fmt.Sprintf("%d AppData directories not externalized: %s%s",
-			len(d.UnlinkedAppData), strings.Join(shown, ", "), suffix))
+		reasons = append(reasons, fmt.Sprintf("%d %s still in the prefix: %s%s (run cellar %s)",
+			len(group.items), group.what, strings.Join(shown, ", "), suffix, group.hint))
+	}
+	// Reported but not a blocker: the pool records no file baseline, so there is
+	// no way to tell an installer's DLL from one a component install put there.
+	// Saying "pet" for all of them would make --force routine, which is worse.
+	if len(d.LooseDLLs) > 0 {
+		shown := d.LooseDLLs
+		suffix := ""
+		if len(shown) > 3 {
+			shown = shown[:3]
+			suffix = fmt.Sprintf(", and %d more", len(d.LooseDLLs)-3)
+		}
+		reasons = append(reasons, fmt.Sprintf("%d native DLLs not in the runner or the pool: %s%s (informational: no file baseline exists to tell them from a component install)",
+			len(d.LooseDLLs), strings.Join(shown, ", "), suffix))
 	}
 	return reasons
 }
@@ -68,8 +100,16 @@ func InspectDrift(cfh CellarFH, m Manifest, prefixDir string) DriftReport {
 	var report DriftReport
 	prefixName := filepath.Base(prefixDir)
 
-	if !FileExists(ComposeStampPath(prefixDir)) && !FileExists(LegacyComposeStampPath(prefixDir)) {
+	scan := func() {
 		report.UnlinkedAppData = scanUnlinkedAppData(prefixDir)
+		report.UnexternalizedProfile = scanUnexternalizedProfile(prefixDir)
+		report.UnexternalizedCache = scanUnexternalizedCache(prefixDir)
+		report.Anomalies = scanAnomalies(prefixDir)
+		report.LooseDLLs = scanLooseDLLs(cfh, m, prefixDir)
+	}
+
+	if !FileExists(ComposeStampPath(prefixDir)) && !FileExists(LegacyComposeStampPath(prefixDir)) {
+		scan()
 		return report
 	}
 
@@ -103,7 +143,7 @@ func InspectDrift(cfh CellarFH, m Manifest, prefixDir string) DriftReport {
 	sysBase := resolveBaselineHive(cfh, prefixName, "system")
 	usrBase := resolveBaselineHive(cfh, prefixName, "user")
 	if sysBase == "" || usrBase == "" {
-		report.UnlinkedAppData = scanUnlinkedAppData(prefixDir)
+		scan()
 		return report
 	}
 	report.HasBaseline = true
@@ -114,7 +154,7 @@ func InspectDrift(cfh CellarFH, m Manifest, prefixDir string) DriftReport {
 
 	report.UntrackedKeys = sysKeys + usrKeys
 	report.UntrackedValues = sysVals + usrVals
-	report.UnlinkedAppData = scanUnlinkedAppData(prefixDir)
+	scan()
 	return report
 }
 
@@ -204,4 +244,136 @@ func scanUnlinkedAppData(prefixDir string) []string {
 	scanDir(filepath.Join(prefixDir, "drive_c/ProgramData"), "ProgramData")
 	slices.Sort(unlinked)
 	return unlinked
+}
+
+// scanUnexternalizedProfile finds non-empty home directories that are still real
+// directories inside the prefix: what Profile would move.
+func scanUnexternalizedProfile(prefixDir string) []string {
+	var found []string
+	usersDir := filepath.Join(prefixDir, "drive_c/users")
+	users, err := os.ReadDir(usersDir)
+	if err != nil {
+		return nil
+	}
+	for _, u := range users {
+		if !u.IsDir() || IsTemplateProfile(u.Name()) {
+			continue
+		}
+		home := filepath.Join(usersDir, u.Name())
+		entries, err := os.ReadDir(home)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if !e.IsDir() || IsProfileSkip(e.Name()) {
+				continue
+			}
+			path := filepath.Join(home, e.Name())
+			info, err := os.Lstat(path)
+			if err != nil || info.Mode()&os.ModeSymlink != 0 {
+				continue
+			}
+			if empty, err := DirIsEmpty(path); err != nil || empty {
+				continue
+			}
+			found = append(found, filepath.ToSlash(filepath.Join(u.Name(), e.Name())))
+		}
+	}
+	slices.Sort(found)
+	return found
+}
+
+// scanUnexternalizedCache finds disposable state still living in the prefix: the
+// temp directories and the installer cache.
+func scanUnexternalizedCache(prefixDir string) []string {
+	var found []string
+	check := func(rel string) {
+		path := filepath.Join(prefixDir, "drive_c", rel)
+		info, err := os.Lstat(path)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return
+		}
+		if empty, err := DirIsEmpty(path); err != nil || empty {
+			return
+		}
+		found = append(found, filepath.ToSlash(rel))
+	}
+
+	check("windows/temp")
+	check("windows/Installer")
+
+	usersDir := filepath.Join(prefixDir, "drive_c/users")
+	if users, err := os.ReadDir(usersDir); err == nil {
+		for _, u := range users {
+			if !u.IsDir() || IsTemplateProfile(u.Name()) {
+				continue
+			}
+			check(filepath.Join("users", u.Name(), "Temp"))
+			check(filepath.Join("users", u.Name(), "AppData", "Local", "Temp"))
+		}
+	}
+	slices.Sort(found)
+	return found
+}
+
+// scanAnomalies reports what no rule claims, from the walker Anomalies moves.
+func scanAnomalies(prefixDir string) []string {
+	return PendingAnomalyPaths(prefixDir)
+}
+
+// scanLooseDLLs finds native DLLs sitting in system32/syswow64 that the runner
+// does not ship and the pool does not hold: an installer put them there, and a
+// rebuild would drop them.
+func scanLooseDLLs(cfh CellarFH, m Manifest, prefixDir string) []string {
+	known := map[string]struct{}{}
+	addRunner := func(dir string) {
+		_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			known[strings.ToLower(d.Name())] = struct{}{}
+			return nil
+		})
+	}
+	if m.Runner != "" {
+		runnerDir := ResolvePath(cfh, m.Runner)
+		for _, sub := range []string{"lib/wine", "lib64/wine", "lib32/wine"} {
+			entries, err := os.ReadDir(filepath.Join(runnerDir, sub))
+			if err != nil {
+				continue
+			}
+			for _, e := range entries {
+				if e.IsDir() {
+					addRunner(filepath.Join(runnerDir, sub, e.Name()))
+				}
+			}
+		}
+	}
+
+	var loose []string
+	for _, sub := range []string{"system32", "syswow64"} {
+		dir := filepath.Join(prefixDir, "drive_c/windows", sub)
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".dll") {
+				continue
+			}
+			info, err := os.Lstat(filepath.Join(dir, e.Name()))
+			if err != nil || info.Mode()&os.ModeSymlink != 0 {
+				continue
+			}
+			if _, ok := known[strings.ToLower(e.Name())]; ok {
+				continue
+			}
+			if IsWineStubDLL(filepath.Join(dir, e.Name())) {
+				continue
+			}
+			loose = append(loose, sub+"/"+e.Name())
+		}
+	}
+	slices.Sort(loose)
+	return loose
 }

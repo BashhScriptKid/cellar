@@ -181,6 +181,14 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	if err := migrate.LinkFonts(cfh, prefix, opts.DryRun); err != nil {
 		return err
 	}
+	// Cache and Anomalies are reconstructed from the pool, not from the manifest:
+	// a path under Support/Prefixes/Anomalies/<prefix>/ is its own declaration.
+	if err := migrate.LinkCache(cfh, m.Prefix, prefix, resolveComposeUser(m.WineUser), opts.DryRun); err != nil {
+		return err
+	}
+	if err := migrate.LinkAnomalies(cfh, m.Prefix, prefix, opts.DryRun); err != nil {
+		return err
+	}
 
 	// 5. DLLs, Fonts, and Runtime Components
 	if err := installRuntimePayloads(cfh, prefix, m, wineBin, wineServer, winetricks, opts.DryRun); err != nil {
@@ -251,14 +259,15 @@ func linkApplications(cfh internal.CellarFH, prefix string, m internal.Manifest,
 			fmt.Fprintf(os.Stderr, "compose: WARN app source missing: %s\n", src)
 			continue
 		}
-		if app.ProgramFiles {
-			pfDir := filepath.Join(prefix, "drive_c/Program Files")
-			if err := internal.EnsureDir(pfDir, dryRun); err != nil {
-				return nil, err
-			}
-			if err := linkTarget(src, filepath.Join(pfDir, app.Name), dryRun); err != nil {
-				return nil, err
-			}
+		if app.Parent == "" {
+			continue // the payload is not a drive_c directory app
+		}
+		parentDir := filepath.Join(prefix, "drive_c", app.Parent)
+		if err := internal.EnsureDir(parentDir, dryRun); err != nil {
+			return nil, err
+		}
+		if err := linkTarget(src, filepath.Join(parentDir, app.Name), dryRun); err != nil {
+			return nil, err
 		}
 	}
 	return appNames, nil
@@ -406,9 +415,6 @@ func mergeFragmentInProcess(fragPath, targetPath, rootSpec string) error {
 func setupCoreAndTemp(cfh internal.CellarFH, prefix, userDir string, m internal.Manifest, wineBin string, created, dryRun bool) error {
 	prefixName := m.Prefix
 	coreDir := cfh.CoreDir(prefixName)
-	tempDir := filepath.Join(cfh.Support, "Cache/Temp", prefixName)
-	winTemp := filepath.Join(prefix, "drive_c/windows/temp")
-	userTemp := filepath.Join(userDir, "AppData/Local/Temp")
 
 	if created {
 		if err := internal.EnsureDir(coreDir, dryRun); err != nil {
@@ -436,33 +442,10 @@ func setupCoreAndTemp(cfh internal.CellarFH, prefix, userDir string, m internal.
 		fmt.Fprintf(os.Stderr, "compose: core kept as is: %s\n", coreDir)
 	}
 
-	if err := internal.EnsureDir(filepath.Join(tempDir, "windows-temp"), dryRun); err != nil {
-		return err
-	}
-	if err := internal.EnsureDir(filepath.Join(tempDir, "user-temp"), dryRun); err != nil {
-		return err
-	}
-
-	for _, pair := range [][2]string{
-		{winTemp, filepath.Join(tempDir, "windows-temp")},
-		{userTemp, filepath.Join(tempDir, "user-temp")},
-	} {
-		link, tgt := pair[0], pair[1]
-		if err := internal.EnsureDir(filepath.Dir(link), dryRun); err != nil {
-			return err
-		}
-		if !dryRun {
-			if info, err := os.Lstat(link); err == nil && info.Mode()&os.ModeSymlink == 0 {
-				if err := os.RemoveAll(link); err != nil {
-					return err
-				}
-			}
-		}
-		if err := linkTarget(tgt, link, dryRun); err != nil {
-			return err
-		}
-	}
-	return nil
+	// One scheme for all of the prefix's disposable state: Support/Cache/<prefix>/
+	// mirrors the drive_c path, so a purge is one rm and a repair cache (the MSIs
+	// in windows/Installer) survives a rebuild for free.
+	return migrate.LinkCache(cfh, prefixName, prefix, resolveComposeUser(m.WineUser), dryRun)
 }
 
 func writeComposeStamp(prefix, manifestPath string, m internal.Manifest, appNames []string) error {

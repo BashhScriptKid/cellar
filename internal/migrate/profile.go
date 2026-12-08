@@ -7,24 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"Cellar/internal"
 )
-
-// standardProfileDirs lists %USERPROFILE% folders where Windows apps/games
-// store saves and configs outside AppData.
-var standardProfileDirs = []string{
-	"Desktop",
-	"Documents",
-	"Downloads",
-	"Favorites",
-	"Music",
-	"Pictures",
-	"Saved Games",
-	"Videos",
-}
 
 type ProfileOptions struct {
 	PrefixName   string
@@ -61,12 +47,24 @@ func Profile(cfh internal.CellarFH, opts ProfileOptions) (ProfileResult, error) 
 
 	for _, u := range entries {
 		userName := u.Name()
-		if !u.IsDir() || isSystemProfile(userName) {
+		if !u.IsDir() || internal.IsTemplateProfile(userName) {
 			continue
 		}
 
+		// Any directory that is not somebody else's, not a Wine junction and not
+		// empty is profile state — not only the eight folders Windows documents.
+		// Cross-platform apps write dotfiles here (.config, .local, .<app>), and
+		// dropping them on a rebuild is the same loss as dropping Documents.
 		userHome := filepath.Join(usersDir, userName)
-		for _, dirName := range standardProfileDirs {
+		dirs, err := os.ReadDir(userHome)
+		if err != nil {
+			return res, err
+		}
+		for _, d := range dirs {
+			dirName := d.Name()
+			if internal.IsProfileSkip(dirName) {
+				continue
+			}
 			src := filepath.Join(userHome, dirName)
 
 			info, err := os.Lstat(src)
@@ -77,7 +75,8 @@ func Profile(cfh internal.CellarFH, opts ProfileOptions) (ProfileResult, error) 
 				return res, err
 			}
 
-			// Skip existing symlinks/junctions (already externalized or Wine legacy links).
+			// Skip files (NTUSER.DAT and its log, ntuser.ini) and existing
+			// symlinks/junctions (already externalized or Wine legacy links).
 			if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 				res.Skipped = append(res.Skipped, dirName)
 				continue
@@ -139,7 +138,7 @@ func LinkProfile(cfh internal.CellarFH, prefixName, prefixDir string, dryRun boo
 
 	for _, u := range users {
 		userName := u.Name()
-		if !u.IsDir() || isSystemProfile(userName) {
+		if !u.IsDir() || internal.IsTemplateProfile(userName) {
 			continue
 		}
 
@@ -196,14 +195,11 @@ func LinkProfile(cfh internal.CellarFH, prefixName, prefixDir string, dryRun boo
 	return nil
 }
 
-// isSystemProfile reports the Windows users that hold shared or template
-// profiles rather than the account a prefix runs as.
-func isSystemProfile(name string) bool {
-	switch strings.ToLower(name) {
-	case "public", "all users", "default", "default user":
-		return true
-	}
-	return false
+// WineUser resolves the account a prefix runs as, so callers that need
+// users/<user> (Cache, AppData) agree with compose about who that is.
+func WineUser(prefixDir, manifestUser string) (string, error) {
+	user, _, err := resolvePrefixUser(prefixDir, "", manifestUser)
+	return user, err
 }
 
 func isDirEmpty(dir string) (bool, error) {

@@ -242,18 +242,7 @@ func collectRunnerDLLs(runnerDir string) map[string]struct{} {
 // isWineBuiltinPE detects Wine's fake PE placeholder stubs written into
 // drive_c/windows/{system32,syswow64} by wineboot.
 func isWineBuiltinPE(path string) bool {
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-
-	buf := make([]byte, 4096)
-	n, _ := f.Read(buf)
-	header := buf[:n]
-
-	return bytes.Contains(header, []byte("Wine placeholder DLL")) ||
-		bytes.Contains(header, []byte("Wine builtin DLL"))
+	return internal.IsWineStubDLL(path)
 }
 
 func isWineSignedOrStub(path string) bool {

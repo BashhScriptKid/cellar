@@ -132,8 +132,17 @@ func (l Layout) CacheBaseDir() string {
 	return filepath.Join(l.SupportCaches, "Base")
 }
 
-func (l Layout) CacheTempDir(prefixName string) string {
-	return filepath.Join(l.SupportCaches, "Temp", prefixName)
+// CacheDir holds the prefix's disposable state: temp directories and installer
+// caches. Everything under it may be deleted at any time, which is the point:
+// an MSI repair cache survives a rebuild, but never has to.
+func (l Layout) CacheDir(prefixName string) string {
+	return filepath.Join(l.SupportCaches, prefixName)
+}
+
+// AnomalyDir holds whatever an installer wrote into drive_c and no other rule
+// claimed: a sparse mirror of the paths that would otherwise be lost.
+func (l Layout) AnomalyDir(prefixName string) string {
+	return filepath.Join(l.SupportPrefixes, "Anomalies", prefixName)
 }
 
 // Runtime state (embeds Layout + host OS/env state).

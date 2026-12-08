@@ -132,6 +132,65 @@ Invariants:
 - `User/` must be a real directory. `bwrap` refuses to mount over a symlink
   destination.
 
+## Where a badly behaved installer's files go
+
+Not every installer uses Program Files and AppData. Cellar's answer is a fixed
+order of passes, each claiming one shape of state, ending with a sweep:
+
+| Pass | Claims | Pool home |
+| --- | --- | --- |
+| `Applications` | `Program Files`, `Program Files (x86)`, and directories at the drive root (`C:\Games\`, `C:\GOG Games\`, `C:\<Vendor>\`) | `Applications/<app>` |
+| `Libraries` | native DLLs in `system32`/`syswow64` the runner does not ship | `Prefixes/Libraries/<prefix>` |
+| `Fonts` | installed `.ttf`/`.otf` | `Fonts/` |
+| `Profile` | every non-empty directory in a user's home, `Public` included | `Prefixes/Profile/<prefix>` |
+| `DOSMaps` | drive letters beyond the generated ones | `[dosdevices]` |
+| `AppData` | the four AppData locations | `Applications/{Internal,Protected,Private,Public}` |
+| `Cache` | `windows/temp`, `windows/Installer`, the two user `Temp` dirs | `Cache/<prefix>/<drive_c path>` |
+| `Anomalies` | whatever is left, at the highest unclaimed boundary | `Prefixes/Anomalies/<prefix>/<drive_c path>` |
+
+Two of these deserve their reasoning stated.
+
+**Cache is a mirror, not a bucket.** `Support/Cache/<prefix>/` keeps the drive_c
+path (`windows/Installer`, `users/<u>/AppData/Local/Temp`), so one `rm -rf` of a
+prefix's cache is unambiguous, and a missing directory means "nothing to link"
+rather than "empty". `windows/Installer` is the reason the pass exists at all: it
+holds the MSI metadata an app needs to repair or uninstall itself, which is state
+in everything but name. It lives in Cache because the user may still decide it is
+disposable.
+
+**The sweep stops at windows/.** `windows/` is Wine's and the component
+installers'; wineboot recreates `explorer.exe`, `help/`, `mono/` and the rest on
+demand. Sweeping them into `Anomalies/` would leave a prefix full of links to
+files wineboot is about to write again, for no gain. The exception is a
+configuration file there (`.ini`, `.cfg`, `.dat`, `.xml`, ...) — settings and
+licences are the one thing in `windows/` that a rebuild cannot regenerate.
+
+The boundary rule makes the sweep self-maintaining: a whole rogue directory moves
+in one piece and one symlink goes back in its place, so writes into that subtree
+keep landing in the pool. A path inside a container (`windows/`, `users/<user>`)
+is handled individually, which is how a stray `ntuser`-adjacent file is caught
+without dragging `system32` along with it.
+
+Inside a user's home, the sweep leaves a directory alone if `Profile` would claim
+it, and ignores Wine's files (`NTUSER.DAT`, `ntuser.ini`, `desktop.ini`).
+
+## What drift reports
+
+`verify` and `--rebuild` ask the same question: what state would a rebuild
+silently take away? The answer is now five lists, not one:
+
+- AppData directories still inside the prefix
+- profile directories still inside the prefix
+- cache directories still inside the prefix
+- unclaimed `drive_c` paths (what the sweep would move)
+- native DLLs the runner does not ship (reported, **not** a blocker)
+
+The last one is informational on purpose. The pool records no file baseline, so
+nothing distinguishes an installer's DLL from one a component install wrote;
+calling every prefix with dotnet installed a pet would make `--force` routine,
+and a warning you always ignore is worse than one you act on. The fix is a file
+baseline beside `core.toml`, and until that exists this stays a note.
+
 ## Adopting a prefix that existed before Cellar
 
 `cellar adopt <prefix>` runs the whole extraction chain — apps out of `Program
@@ -195,6 +254,7 @@ already computes from components.
 | `Applications/Registries/<app>/` | one application | fragments a session folded |
 | `Prefixes/<prefix>/` | one prefix | state that belongs to the prefix as a whole |
 | `Cache/` | nobody | anything reconstructible |
+| `Prefixes/Anomalies/<prefix>/` | prefix | state an installer put somewhere no rule expects |
 | `User/` | the Windows user | the single `$HOME` a sandboxed app sees |
 
 Three tests for a place under `Prefixes/`, all of which must hold:

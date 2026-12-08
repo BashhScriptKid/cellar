@@ -41,8 +41,8 @@ func TestDetectAppsFromProgramFilesAndDriveC(t *testing.T) {
 	if editor.Exe != "editor.exe" {
 		t.Errorf("Editor exe = %q, want editor.exe", editor.Exe)
 	}
-	if !editor.ProgramFiles {
-		t.Error("Editor should be marked program_files (its C:\\Program Files link points at it)")
+	if editor.Parent != "Program Files" {
+		t.Errorf("Editor parent = %q, want Program Files (its link is there)", editor.Parent)
 	}
 
 	loose, ok := byName["Loose"]

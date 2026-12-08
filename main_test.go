@@ -533,3 +533,57 @@ func TestAdoptRejectsAnUnknownStep(t *testing.T) {
 		t.Fatal("an unknown --skip step was accepted")
 	}
 }
+
+// The whole chain in one go: after adopt --apply, verify has nothing to say about
+// the state adopt was supposed to capture.
+func TestAdoptCapturesEverythingVerifyWouldReport(t *testing.T) {
+	cfh, prefix := adoptFixture(t)
+	testutil.WriteFile(t, filepath.Join(prefix, "drive_c/Games/Rogue/save.dat"), "progress")
+	testutil.WriteFile(t, filepath.Join(prefix, "drive_c/loose.ini"), "[x]")
+	testutil.WriteFile(t, filepath.Join(prefix, "drive_c/users/Public/Documents/pub.txt"), "pub")
+	testutil.WriteFile(t, filepath.Join(prefix, "drive_c/windows/Installer/cache.msi"), "msi")
+
+	err := dispatch([]string{"cellar", "adopt", "--apply",
+		"--skip", "fonts", "--skip", "libs", "--skip", "capture", "pet"})
+	if err != nil {
+		t.Fatalf("adopt: %v", err)
+	}
+
+	// Apps, profile, cache and anomalies all landed in the pool.
+	for _, rel := range []string{
+		filepath.Join(cfh.Applications, "Editor/editor.exe"),
+		filepath.Join(cfh.ProfileDir("pet"), "Public/Documents/pub.txt"),
+		filepath.Join(cfh.CacheDir("pet"), "windows/Installer/cache.msi"),
+		filepath.Join(cfh.Applications, "Games/Rogue/save.dat"),
+		filepath.Join(cfh.AnomalyDir("pet"), "loose.ini"),
+	} {
+		if !internal.FileExists(rel) {
+			t.Errorf("not in the pool: %s", rel)
+		}
+	}
+
+	m, err := internal.LoadManifest(filepath.Join(cfh.Manifests, "pet.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Applications runs first, so C:\Games is an app rather than an anomaly; only
+	// what is not app-shaped reaches the sweep.
+	parents := map[string]string{}
+	for _, app := range m.Apps {
+		parents[app.Name] = app.Parent
+	}
+	if parents["Editor"] != "Program Files" || parents["Games"] != "." {
+		t.Errorf("app parents = %v, want Editor under Program Files and Games at the root", parents)
+	}
+
+	report := internal.InspectDrift(cfh, m, prefix)
+	if len(report.UnexternalizedProfile) != 0 {
+		t.Errorf("profile still loose: %v", report.UnexternalizedProfile)
+	}
+	if len(report.UnexternalizedCache) != 0 {
+		t.Errorf("cache still loose: %v", report.UnexternalizedCache)
+	}
+	if len(report.Anomalies) != 0 {
+		t.Errorf("anomalies still loose: %v", report.Anomalies)
+	}
+}

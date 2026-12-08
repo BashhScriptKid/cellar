@@ -103,7 +103,7 @@ That means it can be validated (`cellar verify`), generated (`cellar import`), d
 | `cellar migrate-appdata <prefix>` | Move AppData out and symlink it back |
 | `cellar migrate-core [prefix…]` | Move fold references from `Support/Cache/Base` into `Support/Prefixes/Core` |
 | `cellar capture <prefix>` | Record what a prefix holds beyond its core, so `--rebuild` can restore it |
-| `cellar adopt <prefix>` | Run every extraction on an existing prefix — apps, profile, fonts, libs, AppData, capture — so it stops being a pet (`--apply`, `--skip`, `--force` for launcher-managed) |
+| `cellar adopt <prefix>` | Run every extraction on an existing prefix — apps (including `C:\Games\` style roots), libs, fonts, profile, dosdevices, AppData, cache, anomalies, capture — so it stops being a pet (`--apply`, `--skip`, `--force` for launcher-managed) |
 | `cellar registry <parse\|canon\|diff\|fold\|merge\|absorb>` | Inspect and reconcile Wine `.reg` hives |
 
 Destructive commands (`sync`, `migrate-appdata`, `migrate`) **default to a dry run**; nothing changes without `--apply` or an explicit mode.

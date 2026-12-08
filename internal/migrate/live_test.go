@@ -57,8 +57,8 @@ func TestImportWritesUsableManifest(t *testing.T) {
 	if len(m.Apps) != 1 || m.Apps[0].Name != "Editor" {
 		t.Fatalf("apps = %+v, want the detected Editor", m.Apps)
 	}
-	if !m.Apps[0].ProgramFiles {
-		t.Error("Editor was linked via Program Files but program_files is false")
+	if m.Apps[0].Parent != "Program Files" {
+		t.Errorf("Editor parent = %q, want Program Files", m.Apps[0].Parent)
 	}
 	if _, err := os.Stat(filepath.Join(cfh.Prefixes, "legacy")); err != nil {
 		t.Errorf("prefix was not relocated into the pool: %v", err)

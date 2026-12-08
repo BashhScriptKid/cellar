@@ -434,7 +434,7 @@ func cmdImport(cfh internal.CellarFH, args []string) error {
 // adoptable lists the steps in the order adopt runs them: files first, then the
 // registry against whatever core the prefix has, so the capture sees the prefix
 // as it will be.
-var adoptable = []string{"apps", "profile", "fonts", "libs", "appdata", "capture"}
+var adoptable = []string{"apps", "libs", "fonts", "profile", "dosmaps", "appdata", "cache", "anomalies", "capture"}
 
 func cmdAdopt(cfh internal.CellarFH, args []string) error {
 	fs := flag.NewFlagSet("adopt", flag.ExitOnError)
@@ -496,9 +496,9 @@ func cmdAdopt(cfh internal.CellarFH, args []string) error {
 				return err
 			}
 		}
-		if !skipped["profile"] {
-			if _, err := migrate.Profile(cfh, migrate.ProfileOptions{
-				PrefixName: name, PrefixDir: prefixDir, DryRun: dryRun,
+		if !skipped["libs"] {
+			if _, err := migrate.Libraries(cfh, migrate.LibrariesOptions{
+				PrefixName: name, PrefixDir: prefixDir, RunnerDir: runnerDir, DryRun: dryRun,
 			}); err != nil {
 				return err
 			}
@@ -510,16 +510,75 @@ func cmdAdopt(cfh internal.CellarFH, args []string) error {
 				return err
 			}
 		}
-		if !skipped["libs"] {
-			if _, err := migrate.Libraries(cfh, migrate.LibrariesOptions{
-				PrefixName: name, PrefixDir: prefixDir, RunnerDir: runnerDir, DryRun: dryRun,
+		if !skipped["profile"] {
+			if _, err := migrate.Profile(cfh, migrate.ProfileOptions{
+				PrefixName: name, PrefixDir: prefixDir, DryRun: dryRun,
 			}); err != nil {
 				return err
+			}
+		}
+		if !skipped["dosmaps"] {
+			devices := make(map[string]string, len(m.DOSDevices))
+			for key, rel := range m.DOSDevices {
+				devices[key] = cfh.ResolvePoolPath(rel)
+			}
+			if err := migrate.ApplyDOSMaps(prefixDir, devices, dryRun); err != nil {
+				return err
+			}
+			// Same defaults compose applies, so an unset app_drive still means "d".
+			appDrive, unixDrive := m.AppDrive, m.UnixDrive
+			if appDrive == "" {
+				appDrive = "d"
+			}
+			if unixDrive == "" {
+				unixDrive = "x"
+			}
+			found, err := migrate.DOSMaps(migrate.DOSMapsOptions{
+				PrefixDir: prefixDir,
+				DryRun:    dryRun,
+				Ignore:    []string{appDrive, unixDrive},
+			})
+			if err != nil {
+				return err
+			}
+			// A device letter that is already in the manifest keeps what the manifest
+			// says: adopt records what it found, it does not overrule a declaration.
+			// Letters compose generates itself are not discoveries either — writing
+			// app_drive into [dosdevices] would state the same fact twice.
+			for _, entry := range found.Entries {
+				if _, declared := m.DOSDevices[entry.Device]; declared {
+					continue
+				}
+				if !dryRun {
+					if m.DOSDevices == nil {
+						m.DOSDevices = map[string]string{}
+					}
+					m.DOSDevices[entry.Device] = entry.Target
+				}
 			}
 		}
 		if !skipped["appdata"] {
 			if err := migrate.AppData(cfh, migrate.AppDataOptions{
 				PrefixArg: name, Apply: !dryRun, All: true,
+			}); err != nil {
+				return err
+			}
+		}
+		wineUser, err := migrate.WineUser(prefixDir, m.WineUser)
+		if err != nil {
+			return err
+		}
+		if !skipped["cache"] {
+			if _, err := migrate.Cache(cfh, migrate.CacheOptions{
+				PrefixName: name, PrefixDir: prefixDir, WineUser: wineUser, DryRun: dryRun,
+			}); err != nil {
+				return err
+			}
+		}
+		// Last file pass: whatever no rule above claimed.
+		if !skipped["anomalies"] {
+			if _, err := migrate.Anomalies(cfh, migrate.AnomaliesOptions{
+				PrefixName: name, PrefixDir: prefixDir, DryRun: dryRun,
 			}); err != nil {
 				return err
 			}
@@ -548,6 +607,15 @@ func cmdAdopt(cfh internal.CellarFH, args []string) error {
 		}
 	}
 	return nil
+}
+
+// comOrLpt reports the serial and parallel port names wineboot creates by default.
+func comOrLpt(device string) bool {
+	if len(device) != 4 {
+		return false
+	}
+	prefix := device[:3]
+	return (prefix == "com" || prefix == "lpt") && device[3] >= '1' && device[3] <= '9'
 }
 
 // --- capture ---------------------------------------------------------------
