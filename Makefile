@@ -3,7 +3,7 @@ GO ?= go
 # Static, stripped, path-independent: same commit builds to the same bytes.
 RELEASE_FLAGS = -trimpath -ldflags="-s -w"
 
-.PHONY: build debug test vet fmt clean install probe deep_debug
+.PHONY: build debug test vet fmt clean install probe deep_test
 
 # The NT object probe is a 19 KB PE embedded in the binary. Both widths are
 # committed, so a build without mingw works; this target rebuilds them from
@@ -27,7 +27,7 @@ test:
 # The opt-in tests that start Wine: they compose a real prefix, write to it through
 # a session, capture, rebuild, and check the write survived. Two to four minutes,
 # and they need a runner under /Windows/System/Wine. Nothing else here does.
-deep_debug:
+deep_test:
 	CELLAR_TEST_WINE=1 $(GO) test ./internal/compose -run TestIntegration -count=1 -v -timeout 20m
 
 vet:

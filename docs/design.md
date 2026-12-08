@@ -213,7 +213,7 @@ baseline beside `core.toml`, and until that exists this stays a note.
 
 The default suite never starts Wine: it must run on a machine that has none. That
 leaves a whole class of behaviour — the payload installers, capture, the overlay
-session, folding — that only runs by hand. `make deep_debug` closes it for the one
+session, folding — that only runs by hand. `make deep_test` closes it for the one
 loop that matters:
 
 ```text
