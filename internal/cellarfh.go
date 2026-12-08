@@ -35,6 +35,10 @@ type Layout struct {
 	Backup                        string
 	User                          string
 	Unix                          string
+	// NTObjects is where nt_objectmount projects a prefix's object manager
+	// namespace. It exists only while something is mounted: an empty directory
+	// tree left behind would be a lie about what the prefix is presenting.
+	NTObjects string
 	// Profile is the shared %USERPROFILE% layer: one directory per persona, so
 	// several prefixes can present the same Documents, Saved Games and dotfiles.
 	// It is deliberately not under Support/ — it is pool-wide payload, like
@@ -74,6 +78,7 @@ func NewLayout(root string) Layout {
 		User:                          filepath.Join(root, "User"),
 		Unix:                          filepath.Join(root, "Unix"),
 		Profile:                       filepath.Join(root, "Profile"),
+		NTObjects:                     filepath.Join(root, "NT Objects"),
 	}
 }
 
@@ -136,6 +141,11 @@ func (l Layout) LegacyCoreHive(prefixName, hive string) string {
 // CacheBaseDir is the legacy core directory. Kept for the migration.
 func (l Layout) CacheBaseDir() string {
 	return filepath.Join(l.SupportCaches, "Base")
+}
+
+// NTObjectsDir is the mountpoint for one prefix's object manager view.
+func (l Layout) NTObjectsDir(prefixName string) string {
+	return filepath.Join(l.NTObjects, prefixName)
 }
 
 // SharedProfileDir is the persona a prefix can borrow its home from.

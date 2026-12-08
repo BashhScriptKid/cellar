@@ -14,10 +14,7 @@ import (
 )
 
 func selfExecutable() string {
-	if exe, err := os.Executable(); err == nil {
-		return exe
-	}
-	return "/proc/self/exe"
+	return internal.SelfExecutable()
 }
 
 func buildBwrapArgs(cfh internal.CellarFH, m internal.Manifest, prefix, prefixBind, wineBin, wineServer, winPath string, extraArgs []string, dryRun bool) ([]string, error) {

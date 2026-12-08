@@ -15,6 +15,7 @@ import (
 	"Cellar/internal/registry"
 
 	"Cellar/internal/migrate"
+	"Cellar/internal/obfs"
 	"github.com/BurntSushi/toml"
 )
 
@@ -51,6 +52,23 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	}
 
 	prefix := filepath.Join(cfh.Prefixes, m.Prefix)
+
+	// An NT object view of this prefix is a read-only projection of a running
+	// wineserver, and compose is about to replace what it projects. Unmount first:
+	// writing into a live view would put files inside a directory that vanish when
+	// it is unmounted.
+	if mountpoint := cfh.NTObjectsDir(m.Prefix); obfs.Mounted(mountpoint) {
+		fmt.Fprintf(os.Stderr, "compose: unmounting NT object view at %s (compose replaces what it shows)\n", mountpoint)
+		if opts.DryRun {
+			fmt.Fprintf(os.Stderr, "compose: would unmount %s\n", mountpoint)
+		} else {
+			if err := obfs.Unmount(mountpoint); err != nil {
+				return fmt.Errorf("unmount NT object view: %w", err)
+			}
+			_ = os.Remove(mountpoint)
+		}
+	}
+
 	runnerDir := internal.ResolvePath(cfh, m.Runner)
 	wineBin := filepath.Join(runnerDir, "bin/wine")
 	wineBoot := filepath.Join(runnerDir, "bin/wineboot")

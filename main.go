@@ -5,13 +5,19 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
+	"syscall"
+	"time"
 
 	"Cellar/internal"
 	"Cellar/internal/compose"
 	"Cellar/internal/migrate"
+	"Cellar/internal/ntobjects"
+	"Cellar/internal/obfs"
 	"Cellar/internal/registry"
 	"Cellar/internal/run"
 	"Cellar/internal/status"
@@ -150,6 +156,12 @@ func runSubcommand(cfh internal.CellarFH, cli ParsedCLI) error {
 		return cmdAdopt(cfh, cli.SubcommandFlags)
 	case "profile":
 		return cmdProfile(cfh, cli.SubcommandFlags)
+	case "nt_objectmount":
+		return cmdNTObjectMount(cfh, cli.SubcommandFlags)
+	case "nt_objectumount":
+		return cmdNTObjectUmount(cfh, cli.SubcommandFlags)
+	case "__ob-fuse":
+		return cmdOBFuse(cfh, cli.SubcommandFlags)
 	case "capture":
 		return cmdCapture(cfh, cli.SubcommandFlags)
 	case "migrate-core":
@@ -231,6 +243,8 @@ commands:
   capture           record what a prefix holds beyond its core, so --rebuild restores it
   adopt             run every extraction on a prefix, so it stops being a pet
   profile           list or create the shared per-user personas (Profile/)
+  nt_objectmount    mount a prefix's NT object namespace read-only (WinObj-style)
+  nt_objectumount   unmount it, and remove the mountpoint
   registry          inspect, diff, fold, absorb, or merge Wine .reg hives
 `)
 }
@@ -430,6 +444,183 @@ func cmdImport(cfh internal.CellarFH, args []string) error {
 		Force:        *force,
 		DryRun:       *dryRun,
 	})
+}
+
+// --- NT objects ------------------------------------------------------------
+
+func cmdNTObjectMount(cfh internal.CellarFH, args []string) error {
+	fs := flag.NewFlagSet("nt_objectmount", flag.ExitOnError)
+	porcelain := fs.Bool("porcelain", false, "one tab-separated record: prefix, mountpoint, mode")
+	ttl := fs.Duration("ttl", 2*time.Second, "how long a directory listing is reused before asking wineserver again")
+	parseVerbFlags(fs, args)
+	if fs.NArg() < 1 {
+		return fmt.Errorf("usage: cellar nt_objectmount [--porcelain] [--ttl 2s] <prefix>")
+	}
+	name, err := internal.NameFromArg(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	prefixDir := filepath.Join(cfh.Prefixes, name)
+	if !internal.IsWinePrefix(prefixDir) {
+		return fmt.Errorf("%s: not a composed prefix at %s", name, prefixDir)
+	}
+	if _, err := internal.LoadManifestByArg(cfh, name); err != nil {
+		return err
+	}
+
+	mountpoint := cfh.NTObjectsDir(name)
+	if obfs.Mounted(mountpoint) {
+		return fmt.Errorf("%s is already mounted at %s (cellar nt_objectumount %s)", name, mountpoint, name)
+	}
+	if err := os.MkdirAll(mountpoint, 0o755); err != nil {
+		return err
+	}
+
+	logDir := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "cellar")
+	if logDir == "/cellar" || os.Getenv("XDG_RUNTIME_DIR") == "" {
+		logDir = filepath.Join(os.TempDir(), fmt.Sprintf("cellar-%d", os.Getuid()))
+	}
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		return err
+	}
+	logPath := filepath.Join(logDir, "obfs-"+name+".log")
+	logFile, err := os.Create(logPath)
+	if err != nil {
+		return err
+	}
+	defer logFile.Close()
+
+	child := exec.Command(internal.SelfExecutable(), "--root", cfh.Root, "__ob-fuse", "--prefix", name, "--mount", mountpoint, "--ttl", ttl.String())
+	child.Stdout = logFile
+	child.Stderr = logFile
+	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := child.Start(); err != nil {
+		return fmt.Errorf("start obfs: %w", err)
+	}
+	// Detach: the daemon outlives this process and is reaped by init.
+	_ = child.Process.Release()
+
+	deadline := time.Now().Add(15 * time.Second)
+	for !obfs.Mounted(mountpoint) {
+		if time.Now().After(deadline) {
+			if data, readErr := os.ReadFile(logPath); readErr == nil {
+				return fmt.Errorf("mount did not appear (log: %s)\n%s", logPath, strings.TrimSpace(string(data)))
+			}
+			return fmt.Errorf("mount did not appear; see %s", logPath)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	if *porcelain {
+		fmt.Printf("%s\t%s\tro\n", name, mountpoint)
+		return nil
+	}
+	fmt.Printf("mounted %s at %s (read-only)\n", name, mountpoint)
+	if data, err := os.ReadFile(filepath.Join(mountpoint, ".offline")); err == nil {
+		fmt.Fprintf(os.Stderr, "nt_objectmount: WARN wineserver was unreachable; this is the offline view\n  %s\n",
+			strings.TrimSpace(string(data)))
+	}
+	return nil
+}
+
+func cmdNTObjectUmount(cfh internal.CellarFH, args []string) error {
+	fs := flag.NewFlagSet("nt_objectumount", flag.ExitOnError)
+	all := fs.Bool("all", false, "unmount every prefix")
+	porcelain := fs.Bool("porcelain", false, "one tab-separated record per unmounted prefix")
+	parseVerbFlags(fs, args)
+
+	var targets []string
+	if *all {
+		for _, mountpoint := range obfs.MountedUnder(cfh.NTObjects) {
+			targets = append(targets, filepath.Base(mountpoint))
+		}
+		sort.Strings(targets)
+	} else {
+		if fs.NArg() < 1 {
+			return fmt.Errorf("usage: cellar nt_objectumount <prefix> | --all")
+		}
+		name, err := internal.NameFromArg(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		targets = []string{name}
+	}
+	if len(targets) == 0 {
+		fmt.Fprintln(os.Stderr, "nt_objectumount: nothing mounted")
+		return nil
+	}
+
+	for _, name := range targets {
+		mountpoint := cfh.NTObjectsDir(name)
+		if err := obfs.Unmount(mountpoint); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		// Give the daemon a moment to see the mount go away before the directory
+		// under it is removed.
+		for i := 0; i < 40 && obfs.Mounted(mountpoint); i++ {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if err := os.Remove(mountpoint); err != nil && !os.IsNotExist(err) {
+			if obfs.Mounted(mountpoint) {
+				return fmt.Errorf("%s: still mounted, not removing %s", name, mountpoint)
+			}
+			// Something was written under the mountpoint between unmount and now.
+			if removeErr := os.RemoveAll(mountpoint); removeErr != nil {
+				return removeErr
+			}
+		}
+		if *porcelain {
+			fmt.Printf("%s\t%s\tunmounted\n", name, mountpoint)
+		} else {
+			fmt.Printf("unmounted %s\n", mountpoint)
+		}
+	}
+	// /Windows/ stays clean at rest: the container goes when it is empty.
+	if entries, err := os.ReadDir(cfh.NTObjects); err == nil && len(entries) == 0 {
+		_ = os.Remove(cfh.NTObjects)
+	}
+	return nil
+}
+
+// cmdOBFuse is the daemon behind nt_objectmount. It serves the mount until the
+// kernel tells it the mount is gone.
+func cmdOBFuse(cfh internal.CellarFH, args []string) error {
+	fs := flag.NewFlagSet("__ob-fuse", flag.ExitOnError)
+	name := fs.String("prefix", "", "prefix to project")
+	mountpoint := fs.String("mount", "", "mountpoint")
+	ttl := fs.Duration("ttl", 2*time.Second, "snapshot lifetime")
+	parseVerbFlags(fs, args)
+	if *name == "" || *mountpoint == "" {
+		return fmt.Errorf("__ob-fuse: --prefix and --mount are required")
+	}
+
+	m, err := internal.LoadManifestByArg(cfh, *name)
+	if err != nil {
+		return err
+	}
+	prefixDir := filepath.Join(cfh.Prefixes, m.Prefix)
+
+	source := probeSource{cfh: cfh, m: m, prefixDir: prefixDir}
+	server, err := obfs.Serve(source, *mountpoint, *ttl)
+	if err != nil {
+		return err
+	}
+	server.Wait()
+	return nil
+}
+
+// probeSource asks wineserver for the namespace, and degrades to the offline view
+// rather than failing the mount: an offline view is useful and honest, a mount
+// that refuses to appear is neither.
+type probeSource struct {
+	cfh       internal.CellarFH
+	m         internal.Manifest
+	prefixDir string
+}
+
+func (p probeSource) Snapshot() (*ntobjects.Snapshot, error) {
+	snap := ntobjects.Probe(p.cfh, p.m.Runner, p.m.Arch, p.prefixDir)
+	return snap, nil
 }
 
 // --- profile ---------------------------------------------------------------

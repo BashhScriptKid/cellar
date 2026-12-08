@@ -192,6 +192,56 @@ calling every prefix with dotnet installed a pet would make `--force` routine,
 and a warning you always ignore is worse than one you act on. The fix is a file
 baseline beside `core.toml`, and until that exists this stays a note.
 
+## A view of the object manager
+
+`cellar nt_objectmount <prefix>` projects a prefix's NT object manager namespace
+read-only at `/Windows/NT Objects/<prefix>/`, so `\BaseNamedObjects`, `\Device`,
+`\Sessions` and `\??` can be read with `ls`, `find` and `cat` instead of guessed
+at. `cellar nt_objectumount <prefix>` (or `--all`) takes it down.
+
+It is a **projection**, and saying exactly what that means is the whole design:
+
+- **Wine keeps the namespace in wineserver's memory.** There is no `/proc` node,
+  no socket that speaks it, and it is not a filesystem. So the view is built by
+  asking from the inside: a 19 KB PE probe (`internal/ntobjects/probe/`) calls
+  `NtOpenDirectoryObject` / `NtQueryDirectoryObject` from `\` and prints
+  `<path>\t<type>\t<target>`. Both widths are embedded in the binary, because a
+  win32 prefix can only run the 32-bit probe.
+- **The probe is read-only.** It opens directories and asks questions; it writes
+  nothing. This is the only place Cellar starts Wine against a prefix outside a
+  session, and it is why the view can be taken on a prefix that is in use.
+- **Directories are directories, links are links.** A `SymbolicLink` object
+  becomes a POSIX symlink whose target is the NT path it points at, translated to
+  a relative path *inside the view* so following it as far as the view goes
+  works. Two cases stay raw and dangle on purpose: a volume mount point
+  (`\??\C: -> \??\C:\`), which is a link to itself that only the kernel's mount
+  manager can resolve, and the offline drive letters, which name host paths.
+- **Everything else is a file.** A mutant, event, section, device or port becomes
+  a `0444` file that answers with a TSV summary: `nt_path`, `type`,
+  `session` (`kernel` or the session number).
+- **`/` inside an NT name is escaped** as `%2F`. NT names cannot contain the
+  namespace separator, but they can contain a slash, and a slash would break
+  lookup.
+
+**Refresh is on a timer, not a watch.** A directory listing is reused for a TTL
+(default 2s) before the probe runs again, because each probe costs one Wine
+start-up. That is the honest trade: `ls -R` over a large tree does not spawn
+hundreds of processes, and the view is at most a couple of seconds stale.
+
+**When wineserver cannot be reached**, the mount does not fail: the view falls
+back to what is readable from disk — the drive letters in `dosdevices/` and the
+two registry roots — and marks the root with a `.offline` file that says so. A
+thin view that admits it is thin beats a mount that refuses to appear.
+
+**Nothing exists at rest.** The mountpoint is created by `nt_objectmount` and
+removed by `nt_objectumount`, along with `/Windows/NT Objects` itself when it is
+empty. `compose` unmounts a view before it runs, because compose replaces exactly
+the prefix state the view is projecting, and files written into a live projection
+would vanish when it is unmounted.
+
+There is no manifest field and no pool state here: a view is not state, it is a
+lens on state, and a lens nobody is holding should not leave a directory behind.
+
 ## Shared profiles: one home for many prefixes
 
 A save directory belongs to a persona, not to the prefix that happened to run the

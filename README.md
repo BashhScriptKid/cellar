@@ -104,6 +104,8 @@ That means it can be validated (`cellar verify`), generated (`cellar import`), d
 | `cellar migrate-core [prefix…]` | Move fold references from `Support/Cache/Base` into `Support/Prefixes/Core` |
 | `cellar capture <prefix>` | Record what a prefix holds beyond its core, so `--rebuild` can restore it |
 | `cellar adopt <prefix>` | Run every extraction on an existing prefix — apps (including `C:\Games\` style roots), libs, fonts, profile, dosdevices, AppData, cache, anomalies, capture — so it stops being a pet (`--apply`, `--skip`, `--force` for launcher-managed) |
+| `cellar nt_objectmount <prefix>` | Mount the prefix's NT object manager namespace read-only at `/Windows/NT Objects/<prefix>/` (`--porcelain`, `--ttl 2s`) |
+| `cellar nt_objectumount <prefix>\|--all` | Unmount and remove the mountpoint, leaving nothing behind |
 | `cellar profile [new <name> [dir...]]` | List the shared `%USERPROFILE%` personas, or create one for prefixes to share (`profile = "<name>"` in a manifest) |
 | `cellar registry <parse\|canon\|diff\|fold\|merge\|absorb>` | Inspect and reconcile Wine `.reg` hives |
 

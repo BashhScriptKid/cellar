@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -633,5 +634,77 @@ func TestProfileVerbListsPersonas(t *testing.T) {
 	fields := strings.Split(strings.TrimSpace(out), "\t")
 	if len(fields) != 3 || fields[0] != "work" || fields[1] != "Documents" {
 		t.Errorf("porcelain record = %q, want work<TAB>Documents<TAB><bytes>", out)
+	}
+}
+
+// nt_objectmount/nt_objectumount over a prefix that cannot start Wine: the view
+// falls back to what is readable on disk, mounts, reads, and unmounts cleanly.
+func TestNTObjectMountAndUmount(t *testing.T) {
+	if _, err := os.Stat("/dev/fuse"); err != nil {
+		t.Skip("no /dev/fuse here")
+	}
+	// The mount daemon is a re-exec of the real binary, so the test builds one.
+	binary := filepath.Join(t.TempDir(), "cellar")
+	build := exec.Command("go", "build", "-o", binary, ".")
+	build.Stderr = os.Stderr
+	if err := build.Run(); err != nil {
+		t.Skipf("cannot build the binary here: %v", err)
+	}
+	t.Setenv("CELLAR_SELF", binary)
+
+	cfh := mustPool(t)
+	prefix := filepath.Join(cfh.Prefixes, "p")
+	testutil.MakePrefix(t, prefix)
+	m := internal.NewManifest(cfh, "p", "System/Wine/none")
+	if err := m.Save(filepath.Join(cfh.Manifests, "p.toml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(prefix, "dosdevices"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(prefix, "drive_c"), filepath.Join(prefix, "dosdevices", "c:")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := dispatch([]string{"cellar", "--root", cfh.Root, "nt_objectmount", "p"}); err != nil {
+		t.Skipf("mount refused here: %v", err)
+	}
+	mountpoint := cfh.NTObjectsDir("p")
+	defer func() { _ = dispatch([]string{"cellar", "--root", cfh.Root, "nt_objectumount", "p"}) }()
+
+	// No Wine in this fixture, so the offline view is what appears.
+	entries, err := os.ReadDir(mountpoint)
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+	names := []string{}
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	found := false
+	for _, name := range names {
+		if name == ".offline" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no .offline marker in an offline view; got %v", names)
+	}
+	if target, err := os.Readlink(filepath.Join(mountpoint, "??", "c:")); err != nil {
+		t.Errorf("drive letter missing from the offline view: %v", err)
+	} else if target != filepath.Join(prefix, "drive_c") {
+		// A drive letter from the offline view points at the host directory the
+		// dosdevices symlink names.
+		t.Errorf("c: -> %q", target)
+	}
+
+	if err := dispatch([]string{"cellar", "--root", cfh.Root, "nt_objectumount", "p"}); err != nil {
+		t.Fatalf("umount: %v", err)
+	}
+	if _, err := os.Stat(mountpoint); !os.IsNotExist(err) {
+		t.Error("mountpoint was not removed")
+	}
+	if _, err := os.Stat(cfh.NTObjects); !os.IsNotExist(err) {
+		t.Error("the NT Objects container was left behind empty")
 	}
 }
