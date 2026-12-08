@@ -142,10 +142,10 @@ func Run(cfh internal.CellarFH, opts Options) error {
 			if err := os.MkdirAll(prefix, 0o755); err != nil {
 				return err
 			}
-			if err := runWineEnv(prefix, m.Arch, wineBoot, "--init"); err != nil {
+			if err := runWineBootstrap(prefix, m.Arch, wineBoot, "--init"); err != nil {
 				return fmt.Errorf("wineboot --init failed: %w", err)
 			}
-			_ = runWineEnv(prefix, "", wineServer, "-w")
+			_ = runWineBootstrap(prefix, "", wineServer, "-w")
 		}
 		created = true
 	} else {

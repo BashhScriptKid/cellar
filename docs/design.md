@@ -222,12 +222,24 @@ compose a real prefix  ->  write HKCU through a session  ->  fold the fragment
 ```
 
 It takes a couple of minutes and writes the *real* behaviour of the pool into the
-test, not a simulation of it. Two things it found while being written:
+test, not a simulation of it.
+
+`compose_test` is that test; `deep_test` is the same suite as `test` with the door
+open, so CI can run either the fast one or all of it.
+
+Three things it found while being written:
 
 - A prefix re-execs `cellar` inside the sandbox, and the sandbox replaces `/tmp`
   and `/home` with empty tmpfs. A binary living in either place was invisible
   inside, so the session died with ENOENT *after* the prefix had been mounted.
   `run` now copies itself to the runtime directory when that would happen.
+- Wine asks "download Wine Mono and Wine Gecko?" with a **GUI dialog** the first
+  time a prefix boots, so a compose on a machine nobody is sitting at never
+  returns. `wineboot` now runs with `WINEDLLOVERRIDES=mscoree,mshtml=` and no
+  `DISPLAY` — Wine's own documented way to decline — and compose installs Mono and
+  Gecko from `System/Mono` and `System/Gecko` when the manifest asks. A bootstrap
+  that hangs anyway (it has been seen stuck in `InstallHinfSection`) now fails
+  after `CELLAR_BOOTSTRAP_TIMEOUT` (15m) instead of waiting forever.
 - `wineboot` gives every shell folder an empty subdirectory (`Pictures/Screenshots`),
   so "not empty" reported a freshly composed prefix as holding state a rebuild
   would destroy. `HasContent` asks what Cellar means: is there a file anywhere.
