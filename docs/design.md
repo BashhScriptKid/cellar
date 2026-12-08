@@ -209,6 +209,35 @@ calling every prefix with dotnet installed a pet would make `--force` routine,
 and a warning you always ignore is worse than one you act on. The fix is a file
 baseline beside `core.toml`, and until that exists this stays a note.
 
+## What is tested, and what is only exercised
+
+The default suite never starts Wine: it must run on a machine that has none. That
+leaves a whole class of behaviour — the payload installers, capture, the overlay
+session, folding — that only runs by hand. `make deep_debug` closes it for the one
+loop that matters:
+
+```text
+compose a real prefix  ->  write HKCU through a session  ->  fold the fragment
+   ->  capture  ->  verify is quiet  ->  compose --rebuild  ->  read the value back
+```
+
+It takes a couple of minutes and writes the *real* behaviour of the pool into the
+test, not a simulation of it. Two things it found while being written:
+
+- A prefix re-execs `cellar` inside the sandbox, and the sandbox replaces `/tmp`
+  and `/home` with empty tmpfs. A binary living in either place was invisible
+  inside, so the session died with ENOENT *after* the prefix had been mounted.
+  `run` now copies itself to the runtime directory when that would happen.
+- `wineboot` gives every shell folder an empty subdirectory (`Pictures/Screenshots`),
+  so "not empty" reported a freshly composed prefix as holding state a rebuild
+  would destroy. `HasContent` asks what Cellar means: is there a file anywhere.
+
+And one thing it documents rather than fixes: session fragments live under
+`Support/Applications/Registries/<session key>/`, and `compose` replays only those
+belonging to apps the manifest declares. A write folded under a key nobody declares
+is not restored — so `verify` now says so out loud, instead of letting the rebuild
+drop it in silence.
+
 ## A view of the object manager
 
 `cellar nt_objectmount <prefix>` projects a prefix's NT object manager namespace

@@ -272,3 +272,39 @@ func isWindowsConfigFile(name string) bool {
 	_, ok := windowsConfigExts[strings.ToLower(filepath.Ext(name))]
 	return ok
 }
+
+// ShellLitter are the files Windows and Wine drop into any directory a user
+// browses: a folder's last-window-state, a thumbnail cache. A directory holding
+// only these is empty for every purpose Cellar has.
+var ShellLitter = map[string]struct{}{
+	"desktop.ini": {},
+	"thumbs.db":   {},
+	".ds_store":   {},
+}
+
+// HasContent reports whether anything was put in dir: a file or a symlink, at any
+// depth. Litter does not count, and neither does a tree of empty directories.
+//
+// wineboot gives every shell folder an empty subdirectory — Pictures/Screenshots —
+// so "not empty" is the wrong question. Without this, a freshly composed prefix
+// reports its own scaffolding as state that a rebuild would destroy, and every
+// rebuild refuses.
+func HasContent(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if _, litter := ShellLitter[strings.ToLower(e.Name())]; litter {
+			continue
+		}
+		if e.IsDir() {
+			if HasContent(filepath.Join(dir, e.Name())) {
+				return true
+			}
+			continue
+		}
+		return true
+	}
+	return false
+}

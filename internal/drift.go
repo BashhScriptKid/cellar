@@ -280,7 +280,8 @@ func scanUnexternalizedProfile(prefixDir string) []string {
 			if err != nil || info.Mode()&os.ModeSymlink != 0 {
 				continue
 			}
-			if empty, err := DirIsEmpty(path); err != nil || empty {
+			// Nothing in it, or nothing but wineboot's scaffolding: not state.
+			if !HasContent(path) {
 				continue
 			}
 			found = append(found, filepath.ToSlash(filepath.Join(u.Name(), e.Name())))
@@ -300,7 +301,7 @@ func scanUnexternalizedCache(prefixDir string) []string {
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return
 		}
-		if empty, err := DirIsEmpty(path); err != nil || empty {
+		if !HasContent(path) {
 			return
 		}
 		found = append(found, filepath.ToSlash(rel))

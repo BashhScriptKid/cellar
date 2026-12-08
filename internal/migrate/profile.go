@@ -90,15 +90,9 @@ func Profile(cfh internal.CellarFH, opts ProfileOptions) (ProfileResult, error) 
 				continue
 			}
 
-			if !opts.IncludeEmpty {
-				empty, err := isDirEmpty(src)
-				if err != nil {
-					return res, err
-				}
-				if empty {
-					res.Skipped = append(res.Skipped, dirName)
-					continue
-				}
+			if !opts.IncludeEmpty && !internal.HasContent(src) {
+				res.Skipped = append(res.Skipped, dirName)
+				continue
 			}
 
 			dst := filepath.Join(profileRoot, userName, dirName)

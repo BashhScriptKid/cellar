@@ -56,11 +56,7 @@ func Cache(cfh internal.CellarFH, opts CacheOptions) (CacheResult, error) {
 			res.Skipped = append(res.Skipped, rel)
 			continue
 		}
-		empty, err := isDirEmpty(src)
-		if err != nil {
-			return res, err
-		}
-		if empty {
+		if !internal.HasContent(src) {
 			res.Skipped = append(res.Skipped, rel)
 			continue
 		}

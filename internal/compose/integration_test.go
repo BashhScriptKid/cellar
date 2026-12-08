@@ -5,6 +5,7 @@ package compose
 import (
 	"io"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"sort"
@@ -47,6 +48,17 @@ func requireWine(t *testing.T) (internal.CellarFH, string) {
 		t.Skipf("integration: runner %s has no bin/wine", runnerRoot)
 	}
 
+	// A session re-execs this binary as __mount-session and __wine-flush. Under
+	// `go test` that would be the test binary, which would run the tests again —
+	// so point the re-exec at a real build.
+	binary := filepath.Join(t.TempDir(), "cellar")
+	build := exec.Command("go", "build", "-o", binary, "../..")
+	build.Stderr = os.Stderr
+	if err := build.Run(); err != nil {
+		t.Fatalf("build cellar for the session re-exec: %v", err)
+	}
+	t.Setenv("CELLAR_SELF", binary)
+
 	cfh := mustPool(t)
 	link := filepath.Join(cfh.System, "Wine", "test")
 	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
@@ -74,19 +86,37 @@ func TestIntegrationComposeSessionCaptureRebuild(t *testing.T) {
 	m := internal.NewManifest(cfh, "it", runner)
 	m.Arch = "win64"
 	m.WineUser = currentUser(t)
+	// The session's writes are folded under Support/Applications/Registries/<key>/,
+	// and compose replays a fragment only for an app the manifest declares. So the
+	// write goes through a declared app, which is how a real prefix works: adopt or
+	// compose put the app in the manifest first.
+	m.Apps = []internal.ManifestApp{{
+		Name:   "reg",
+		Path:   "Applications/reg",
+		Exe:    "reg.exe",
+		Parent: ".", // an app that lives at the drive root, not in Program Files
+	}}
+	testutil.WriteFile(t, filepath.Join(cfh.Applications, "reg", "reg.exe"), "not really a PE")
 	if err := m.Save(filepath.Join(cfh.Manifests, "it.toml")); err != nil {
 		t.Fatal(err)
 	}
 	prefix := filepath.Join(cfh.Prefixes, "it")
+	// A wineserver that outlives a failed run keeps the prefix's kernel objects and
+	// makes the next run look like it is already busy. Start from a quiet one.
+	killWineserver(t, runner, cfh)
+	t.Cleanup(func() { killWineserver(t, runner, cfh) })
 
 	t.Log("composing a real prefix (this is the slow part)")
 	if err := Run(cfh, Options{Name: "it"}); err != nil {
 		t.Fatalf("compose: %v", err)
 	}
-	for _, want := range []string{"system.reg", "user.reg", "drive_c/windows/system32"} {
+	for _, want := range []string{"system.reg", "user.reg"} {
 		if !internal.FileExists(filepath.Join(prefix, want)) {
 			t.Fatalf("compose did not produce %s", want)
 		}
+	}
+	if !internal.DirExists(filepath.Join(prefix, "drive_c/windows/system32")) {
+		t.Fatalf("compose produced no system32; prefix holds: %v", entriesOf(prefix))
 	}
 	meta, err := internal.LoadCoreMeta(cfh, "it")
 	if err != nil {
@@ -177,9 +207,37 @@ func captureRun(t *testing.T, cfh internal.CellarFH, opts run.Options) string {
 	os.Stdout = orig
 	<-done
 	if runErr != nil {
-		t.Fatalf("run %v: %v", opts.Args, runErr)
+		// reg exits non-zero when a value is absent, which is an answer here, not a
+		// failure: the assertion below is what decides.
+		return buf.String() + "\n[run: " + runErr.Error() + "]"
 	}
 	return buf.String()
+}
+
+// killWineserver shuts down whichever wineserver belongs to this prefix, so a run
+// that was interrupted does not look like a session that is still active.
+func killWineserver(t *testing.T, runner string, cfh internal.CellarFH) {
+	t.Helper()
+	binary := filepath.Join(internal.ResolvePath(cfh, runner), "bin/wineserver")
+	if _, err := os.Stat(binary); err != nil {
+		return
+	}
+	cmd := exec.Command(binary, "-k")
+	cmd.Env = append(os.Environ(), "WINEPREFIX="+filepath.Join(cfh.Prefixes, "it"), "WINEDEBUG=-all")
+	_ = cmd.Run()
+}
+
+// entriesOf lists a directory, for failure messages that have to explain a prefix.
+func entriesOf(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.Name())
+	}
+	return out
 }
 
 func firstLines(s string, n int) string {

@@ -94,6 +94,28 @@ func verifyPrefix(cfh internal.CellarFH, name, conf, prefix string, deep bool) (
 		}
 	}
 
+	// A fragment under Applications/Registries/ is replayed only for an app the
+	// manifest declares. One left behind by a session whose app is no longer
+	// declared describes state nothing will restore, and it says nothing about
+	// that: the next rebuild drops it in silence.
+	declared := map[string]bool{}
+	for _, app := range m.Apps {
+		declared[app.Name] = true
+	}
+	if entries, err := os.ReadDir(cfh.SupportApplicationsRegistries); err == nil {
+		var orphans []string
+		for _, e := range entries {
+			if !e.IsDir() || declared[e.Name()] {
+				continue
+			}
+			orphans = append(orphans, e.Name())
+		}
+		if len(orphans) > 0 {
+			pWarn("%d registry fragments belong to apps this manifest does not declare, so compose will not replay them: %s",
+				len(orphans), strings.Join(orphans, ", "))
+		}
+	}
+
 	// Cores used to live in Support/Cache/Base, which is meant to be deletable.
 	if prefixOK {
 		for _, hive := range []string{"system", "user"} {

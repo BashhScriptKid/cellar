@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"syscall"
 
 	"Cellar/internal"
@@ -15,6 +17,48 @@ import (
 
 func selfExecutable() string {
 	return internal.SelfExecutable()
+}
+
+// sandboxVisibleSelf returns a path to the cellar binary that survives the
+// sandbox's tmpfs mounts over /tmp and /home.
+//
+// The runtime directory is bound into the sandbox already, so a copy there is the
+// cheapest place that is guaranteed to be visible. Copied once per process.
+var (
+	visibleSelfOnce sync.Once
+	visibleSelfPath string
+)
+
+func sandboxVisibleSelf() string {
+	self := selfExecutable()
+	if !strings.HasPrefix(self, "/tmp/") && !strings.HasPrefix(self, "/home/") {
+		return self
+	}
+	visibleSelfOnce.Do(func() {
+		base := os.Getenv("XDG_RUNTIME_DIR")
+		if base == "" {
+			base = filepath.Join(os.TempDir(), fmt.Sprintf("cellar-%d", os.Getuid()))
+		}
+		dir := filepath.Join(base, "cellar", "bin")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			visibleSelfPath = self
+			return
+		}
+		copyPath := filepath.Join(dir, "cellar-session")
+		if err := internal.CopyFileOverwrite(self, copyPath, false); err != nil {
+			visibleSelfPath = self
+			return
+		}
+		if err := os.Chmod(copyPath, 0o755); err != nil {
+			visibleSelfPath = self
+			return
+		}
+		visibleSelfPath = copyPath
+	})
+	if visibleSelfPath == "" {
+		return self
+	}
+	return visibleSelfPath
 }
 
 func buildBwrapArgs(cfh internal.CellarFH, m internal.Manifest, prefix, prefixBind, wineBin, wineServer, winPath string, extraArgs []string, dryRun bool) ([]string, error) {
@@ -128,8 +172,11 @@ func buildBwrapArgs(cfh internal.CellarFH, m internal.Manifest, prefix, prefixBi
 		}
 	}
 
-	// Re-exec cellar inside the sandbox to run Wine and wait for wineserver -w
-	args = append(args, selfExecutable(), "__wine-flush", wineBin, wineServer, winPath)
+	// Re-exec cellar inside the sandbox to run Wine and wait for wineserver -w.
+	// The sandbox replaces /tmp and /home with empty tmpfs, so a binary that lives
+	// there (a build in a temp dir, or ~/.local/bin) is not visible inside it: the
+	// re-exec would fail with ENOENT after the prefix had already been mounted.
+	args = append(args, sandboxVisibleSelf(), "__wine-flush", wineBin, wineServer, winPath)
 	args = append(args, extraArgs...)
 	return args, nil
 }
