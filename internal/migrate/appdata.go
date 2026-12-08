@@ -240,19 +240,19 @@ func resolvePrefixArg(cfh internal.CellarFH, arg string) (string, error) {
 
 func normalizeScopes(raw []string) ([]string, error) {
 	if len(raw) == 0 {
-		return []string{"local", "roaming", "program-data"}, nil
+		return []string{"local", "local-low", "roaming", "program-data"}, nil
 	}
 	seen := map[string]bool{}
 	var out []string
 	for _, s := range raw {
 		switch s {
-		case "local", "roaming", "program-data":
+		case "local", "local-low", "roaming", "program-data":
 			if !seen[s] {
 				seen[s] = true
 				out = append(out, s)
 			}
 		default:
-			return nil, fmt.Errorf("invalid scope %q (want local, roaming, or program-data)", s)
+			return nil, fmt.Errorf("invalid scope %q (want local, local-low, roaming, or program-data)", s)
 		}
 	}
 	return out, nil

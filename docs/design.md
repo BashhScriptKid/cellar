@@ -132,6 +132,18 @@ Invariants:
 - `User/` must be a real directory. `bwrap` refuses to mount over a symlink
   destination.
 
+## Adopting a prefix that existed before Cellar
+
+`cellar adopt <prefix>` runs the whole extraction chain — apps out of `Program
+Files`, `%USERPROFILE%` directories, fonts, native DLLs, AppData, then a registry
+capture — and rewrites the manifest with what it found, so `compose --rebuild`
+puts it all back. It is a dry run unless `--apply`.
+
+Two things it refuses to guess. A launcher-managed prefix is left alone unless
+`--force`, because its launcher owns the prefix and would fight `compose`. And
+extraction is one-way by design: the files move into the pool and are symlinked
+back, so the prefix keeps working but the pool is now the copy that matters.
+
 ## What lives under Support
 
 Three places a fact can live, and the rule for choosing between them:

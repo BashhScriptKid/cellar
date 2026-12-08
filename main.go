@@ -146,6 +146,8 @@ func runSubcommand(cfh internal.CellarFH, cli ParsedCLI) error {
 		return cmdMigrate(cfh, cli.SubcommandFlags)
 	case "migrate-appdata":
 		return cmdMigrateAppData(cfh, cli.SubcommandFlags)
+	case "adopt":
+		return cmdAdopt(cfh, cli.SubcommandFlags)
 	case "capture":
 		return cmdCapture(cfh, cli.SubcommandFlags)
 	case "migrate-core":
@@ -225,6 +227,7 @@ commands:
   migrate-appdata   externalize AppData/ProgramData into /Windows/Support
   migrate-core      move fold references out of Support/Cache into Support/Prefixes/Core
   capture           record what a prefix holds beyond its core, so --rebuild restores it
+  adopt             run every extraction on a prefix, so it stops being a pet
   registry          inspect, diff, fold, absorb, or merge Wine .reg hives
 `)
 }
@@ -424,6 +427,127 @@ func cmdImport(cfh internal.CellarFH, args []string) error {
 		Force:        *force,
 		DryRun:       *dryRun,
 	})
+}
+
+// --- adopt -----------------------------------------------------------------
+
+// adoptable lists the steps in the order adopt runs them: files first, then the
+// registry against whatever core the prefix has, so the capture sees the prefix
+// as it will be.
+var adoptable = []string{"apps", "profile", "fonts", "libs", "appdata", "capture"}
+
+func cmdAdopt(cfh internal.CellarFH, args []string) error {
+	fs := flag.NewFlagSet("adopt", flag.ExitOnError)
+	dryRunFlag := fs.Bool("dry-run", false, "print actions, change nothing (the default)")
+	fs.BoolVar(dryRunFlag, "n", false, "print actions, change nothing (the default)")
+	apply := fs.Bool("apply", false, "make changes (the default is a dry run)")
+	var skip multiFlag
+	fs.Var(&skip, "skip", "step to leave out: apps, profile, fonts, libs, appdata, capture (repeatable)")
+	force := fs.Bool("force", false, "adopt a launcher-managed prefix too")
+	parseVerbFlags(fs, args)
+
+	if fs.NArg() < 1 {
+		return fmt.Errorf("usage: cellar adopt [--apply] [--skip <step>] <prefix>...")
+	}
+
+	skipped := map[string]bool{}
+	for _, s := range skip {
+		valid := false
+		for _, step := range adoptable {
+			if s == step {
+				valid = true
+			}
+		}
+		if !valid {
+			return fmt.Errorf("unknown step %q (want one of: %s)", s, strings.Join(adoptable, ", "))
+		}
+		skipped[s] = true
+	}
+	dryRun := !*apply || *dryRunFlag
+
+	for _, arg := range fs.Args() {
+		name, err := internal.NameFromArg(arg)
+		if err != nil {
+			return err
+		}
+		prefixDir := filepath.Join(cfh.Prefixes, name)
+		if !internal.IsWinePrefix(prefixDir) {
+			return fmt.Errorf("%s: not a composed prefix at %s", name, prefixDir)
+		}
+		m, err := internal.LoadManifestByArg(cfh, name)
+		if err != nil {
+			return err
+		}
+		if m.Launcher != "" && !*force {
+			return fmt.Errorf("%s is launcher-managed (%s) and owns its own prefix; pass --force to adopt it anyway",
+				name, m.Launcher)
+		}
+
+		runnerDir := ""
+		if m.Runner != "" {
+			runnerDir = internal.ResolvePath(cfh, m.Runner)
+		}
+		fmt.Fprintf(os.Stderr, "adopt: %s%s\n", name, map[bool]string{true: " (dry run)", false: ""}[dryRun])
+
+		if !skipped["apps"] {
+			if _, err := migrate.Applications(cfh, migrate.ApplicationsOptions{
+				PrefixName: name, PrefixDir: prefixDir, DryRun: dryRun,
+			}); err != nil {
+				return err
+			}
+		}
+		if !skipped["profile"] {
+			if _, err := migrate.Profile(cfh, migrate.ProfileOptions{
+				PrefixName: name, PrefixDir: prefixDir, DryRun: dryRun,
+			}); err != nil {
+				return err
+			}
+		}
+		if !skipped["fonts"] {
+			if _, err := migrate.Fonts(cfh, migrate.FontsOptions{
+				PrefixDir: prefixDir, RunnerDir: runnerDir, DryRun: dryRun,
+			}); err != nil {
+				return err
+			}
+		}
+		if !skipped["libs"] {
+			if _, err := migrate.Libraries(cfh, migrate.LibrariesOptions{
+				PrefixName: name, PrefixDir: prefixDir, RunnerDir: runnerDir, DryRun: dryRun,
+			}); err != nil {
+				return err
+			}
+		}
+		if !skipped["appdata"] {
+			if err := migrate.AppData(cfh, migrate.AppDataOptions{
+				PrefixArg: name, Apply: !dryRun, All: true,
+			}); err != nil {
+				return err
+			}
+		}
+		if !skipped["capture"] {
+			res, err := migrate.CaptureRegistry(cfh, migrate.CaptureRegistryOptions{
+				PrefixName: name, PrefixDir: prefixDir, DryRun: dryRun,
+			})
+			if err != nil {
+				return err
+			}
+			if !dryRun && (res.KeysCaptured > 0 || res.ValuesCaptured > 0) {
+				fmt.Printf("adopt: %s: captured %d keys, %d values\n", name, res.KeysCaptured, res.ValuesCaptured)
+			}
+		}
+
+		// The manifest has to say what was extracted, or compose cannot put it back.
+		if !dryRun {
+			if apps := internal.DetectApps(cfh, prefixDir); len(apps) > 0 {
+				m.Apps = apps
+			}
+			if err := m.Save(cfh.ManifestFile(name)); err != nil {
+				return err
+			}
+			fmt.Printf("adopt: %s: manifest updated (%d apps)\n", name, len(m.Apps))
+		}
+	}
+	return nil
 }
 
 // --- capture ---------------------------------------------------------------

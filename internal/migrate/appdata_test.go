@@ -18,7 +18,8 @@ func TestNormalizeScopes(t *testing.T) {
 		want    []string
 		wantErr bool
 	}{
-		{nil, []string{"local", "roaming", "program-data"}, false},
+		{nil, []string{"local", "local-low", "roaming", "program-data"}, false},
+		{[]string{"local-low"}, []string{"local-low"}, false},
 		{[]string{"local"}, []string{"local"}, false},
 		{[]string{"roaming", "local"}, []string{"roaming", "local"}, false},
 		{[]string{"local", "local"}, []string{"local"}, false},

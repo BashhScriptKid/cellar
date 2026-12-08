@@ -454,3 +454,82 @@ func TestStrayArgumentsAfterSeparatorAreRejected(t *testing.T) {
 		t.Fatal("verify accepted an argument after --")
 	}
 }
+
+// adoptOffers builds a prefix with one app in Program Files, nothing else.
+func adoptFixture(t *testing.T) (internal.CellarFH, string) {
+	t.Helper()
+	cfh := mustPool(t)
+	runner := testutil.MakeRunner(t, cfh.Root, "11.18")
+
+	m := internal.NewManifest(cfh, "pet", runner)
+	if err := m.Save(filepath.Join(cfh.Manifests, "pet.toml")); err != nil {
+		t.Fatal(err)
+	}
+	prefix := filepath.Join(cfh.Prefixes, "pet")
+	testutil.MakePrefix(t, prefix)
+	testutil.WriteFile(t, filepath.Join(prefix, "drive_c/Program Files/Editor/editor.exe"), "MZ")
+	testutil.WriteFile(t, filepath.Join(prefix, ".compose.toml"), "manifest = \"x\"\n")
+	return cfh, prefix
+}
+
+func TestAdoptIsADryRunByDefault(t *testing.T) {
+	cfh, _ := adoptFixture(t)
+	before := testutil.PoolSnapshot(t, cfh.Root)
+
+	if err := dispatch([]string{"cellar", "adopt", "pet"}); err != nil {
+		t.Fatalf("adopt: %v", err)
+	}
+	if diffs := testutil.DiffSnapshots(before, testutil.PoolSnapshot(t, cfh.Root)); len(diffs) != 0 {
+		t.Errorf("a dry run changed the pool:\n  %s", strings.Join(diffs, "\n  "))
+	}
+}
+
+func TestAdoptExtractsAppsAndUpdatesTheManifest(t *testing.T) {
+	cfh, prefix := adoptFixture(t)
+
+	args := []string{"cellar", "adopt", "--apply",
+		"--skip", "profile", "--skip", "fonts", "--skip", "libs",
+		"--skip", "appdata", "--skip", "capture", "pet"}
+	if err := dispatch(args); err != nil {
+		t.Fatalf("adopt: %v", err)
+	}
+
+	extracted := filepath.Join(cfh.Applications, "Editor", "editor.exe")
+	if !internal.FileExists(extracted) {
+		t.Fatalf("payload not extracted to %s", extracted)
+	}
+	if target, err := os.Readlink(filepath.Join(prefix, "drive_c/Program Files/Editor")); err != nil || target != filepath.Dir(extracted) {
+		t.Errorf("Program Files link -> %q (%v)", target, err)
+	}
+	m, err := internal.LoadManifest(filepath.Join(cfh.Manifests, "pet.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Apps) != 1 || m.Apps[0].Name != "Editor" || m.Apps[0].Path != "Applications/Editor" {
+		t.Errorf("manifest apps = %+v, want Editor at Applications/Editor", m.Apps)
+	}
+}
+
+func TestAdoptRefusesALauncherManagedPrefix(t *testing.T) {
+	cfh, _ := adoptFixture(t)
+	m, err := internal.LoadManifest(filepath.Join(cfh.Manifests, "pet.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Launcher = "/usr/local/bin/osu-wine"
+	if err := m.Save(filepath.Join(cfh.Manifests, "pet.toml")); err != nil {
+		t.Fatal(err)
+	}
+
+	err = dispatch([]string{"cellar", "adopt", "--apply", "pet"})
+	if err == nil || !strings.Contains(err.Error(), "launcher-managed") {
+		t.Fatalf("adopt on a launcher-managed prefix = %v, want a refusal", err)
+	}
+}
+
+func TestAdoptRejectsAnUnknownStep(t *testing.T) {
+	mustPool(t)
+	if err := dispatch([]string{"cellar", "adopt", "--skip", "everything", "pet"}); err == nil {
+		t.Fatal("an unknown --skip step was accepted")
+	}
+}
