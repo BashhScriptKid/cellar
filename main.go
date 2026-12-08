@@ -584,9 +584,11 @@ func cmdNTObjectUmount(cfh internal.CellarFH, args []string) error {
 			fmt.Printf("unmounted %s\n", mountpoint)
 		}
 	}
-	// /Windows/ stays clean at rest: the container goes when it is empty.
-	if entries, err := os.ReadDir(cfh.NTObjects); err == nil && len(entries) == 0 {
-		_ = os.Remove(cfh.NTObjects)
+	// The container itself stays. It is part of the pool's shape — one directory
+	// that exists whether or not a view is mounted in it — and what goes is the
+	// projection, not the place a projection would appear.
+	if err := os.MkdirAll(cfh.NTObjects, 0o755); err != nil {
+		return err
 	}
 	return nil
 }

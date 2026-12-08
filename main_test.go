@@ -704,7 +704,8 @@ func TestNTObjectMountAndUmount(t *testing.T) {
 	if _, err := os.Stat(mountpoint); !os.IsNotExist(err) {
 		t.Error("mountpoint was not removed")
 	}
-	if _, err := os.Stat(cfh.NTObjects); !os.IsNotExist(err) {
-		t.Error("the NT Objects container was left behind empty")
+	// The container stays: it is part of the pool's shape, not part of the view.
+	if info, err := os.Stat(cfh.NTObjects); err != nil || !info.IsDir() {
+		t.Errorf("the NT Objects container should outlive the mount: %v", err)
 	}
 }

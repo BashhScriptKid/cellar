@@ -248,14 +248,23 @@ back to what is readable from disk — the drive letters in `dosdevices/` and th
 two registry roots — and marks the root with a `.offline` file that says so. A
 thin view that admits it is thin beats a mount that refuses to appear.
 
-**Nothing exists at rest.** The mountpoint is created by `nt_objectmount` and
-removed by `nt_objectumount`, along with `/Windows/NT Objects` itself when it is
-empty. `compose` unmounts a view before it runs, because compose replaces exactly
-the prefix state the view is projecting, and files written into a live projection
-would vanish when it is unmounted.
+**The projection goes; the place it appears stays.** `nt_objectmount` creates
+`/Windows/NT Objects/<prefix>/` and `nt_objectumount` removes it, but
+`/Windows/NT Objects/` itself is part of the pool's shape and is kept — an empty
+directory there says "no view is mounted", which is useful information, and
+recreating it on every mount would make the pool's shape depend on whether
+anything happened to be looking. `compose` unmounts a view before it runs, because
+compose replaces exactly the prefix state the view is projecting, and files
+written into a live projection would vanish when it is unmounted.
 
 There is no manifest field and no pool state here: a view is not state, it is a
-lens on state, and a lens nobody is holding should not leave a directory behind.
+lens on state. The lens holder goes; the shelf it stands on is part of the pool.
+
+`Profile/` is the same kind of thing and follows the same rule: it is a declared
+top-level pool directory (`Layout.Profile`), it exists whether or not a persona
+lives in it, and an empty one says "no shared home yet" rather than being absence.
+Both are created by `NewCellarFH`'s siblings — `cellar nt_objectmount` and
+`cellar profile new` — and neither is ever removed by Cellar.
 
 ## Shared profiles: one home for many prefixes
 
