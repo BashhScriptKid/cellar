@@ -29,6 +29,7 @@ type Layout struct {
 	SupportApplicationsInternal   string
 	SupportApplicationsPrivate    string
 	SupportApplicationsPublic     string
+	SupportApplicationsProtected  string
 	SupportApplicationsRegistries string
 	SupportCaches                 string
 	Backup                        string
@@ -61,6 +62,7 @@ func NewLayout(root string) Layout {
 		SupportApplicationsInternal:   filepath.Join(support, "Applications", "Internal"),
 		SupportApplicationsPrivate:    filepath.Join(support, "Applications", "Private"),
 		SupportApplicationsPublic:     filepath.Join(support, "Applications", "Public"),
+		SupportApplicationsProtected:  filepath.Join(support, "Applications", "Protected"),
 		SupportApplicationsRegistries: filepath.Join(support, "Applications", "Registries"),
 		SupportCaches:                 filepath.Join(support, "Cache"),
 		Backup:                        filepath.Join(support, "Backup"),

@@ -48,9 +48,10 @@ type ManifestApp struct {
 
 type ManifestAppData struct {
 	App         string `toml:"app"`
-	Local       string `toml:"local,omitempty"`
-	Roaming     string `toml:"roaming,omitempty"`
-	ProgramData string `toml:"program_data,omitempty"`
+	Local       string `toml:"local,omitempty"`        // AppData/Local      -> Internal/
+	LocalLow    string `toml:"local_low,omitempty"`    // AppData/LocalLow   -> Protected/
+	Roaming     string `toml:"roaming,omitempty"`      // AppData/Roaming    -> Private/
+	ProgramData string `toml:"program_data,omitempty"` // ProgramData       -> Public/
 }
 
 // NewManifest initializes a Manifest with Cellar defaults.
@@ -128,6 +129,10 @@ func (m Manifest) Validate() error {
 		strings.ToLower(m.AppDrive):  "app_drive",
 		strings.ToLower(m.UnixDrive): "unix_drive",
 	}
+	if err := m.validateAppDataPaths(); err != nil {
+		return err
+	}
+
 	for key, target := range m.DOSDevices {
 		k := strings.ToLower(strings.TrimSuffix(key, ":"))
 		switch {
@@ -155,6 +160,55 @@ var (
 	mountAlias      = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 	driveDeviceName = regexp.MustCompile(`^(com|lpt)[1-9]$`)
 )
+
+// validAppName keeps an app name usable as the single path component it becomes
+// under Support/. Characters that are merely awkward (a tab, a pipe) are fine:
+// TOML holds them and porcelain escapes them.
+func validAppName(name string) error {
+	if name == "" || name == "." || name == ".." {
+		return fmt.Errorf("app name %q is not a name", name)
+	}
+	if strings.ContainsAny(name, "/\\") {
+		return fmt.Errorf("app name %q must be one path component", name)
+	}
+	return nil
+}
+
+// validateAppDataPaths keeps every AppData target a path inside
+// Support/Applications: an absolute or climbing path would let a manifest point
+// a prefix's stored state at anything on the host.
+func (m Manifest) validateAppDataPaths() error {
+	for _, entry := range m.AppData {
+		if entry.App == "" {
+			return fmt.Errorf("appdata entry with no app name")
+		}
+		if err := validAppName(entry.App); err != nil {
+			return err
+		}
+		for label, rel := range map[string]string{
+			"local":        entry.Local,
+			"local_low":    entry.LocalLow,
+			"roaming":      entry.Roaming,
+			"program_data": entry.ProgramData,
+		} {
+			if rel == "" {
+				continue
+			}
+			if filepath.IsAbs(rel) || filepath.Clean(rel) != rel || strings.HasPrefix(rel, "..") {
+				return fmt.Errorf("appdata %s for %q: %q must be a clean path under Support/Applications", label, entry.App, rel)
+			}
+		}
+	}
+	for _, app := range m.Apps {
+		if app.Name == "" {
+			return fmt.Errorf("apps entry with no name")
+		}
+		if err := validAppName(app.Name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func LoadManifestByArg(cfh CellarFH, arg string) (Manifest, error) {
 	path, err := ResolveManifestPath(cfh, arg)

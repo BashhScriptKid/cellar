@@ -66,7 +66,7 @@ bundle:
 | --- | --- | --- | --- |
 | Immutable, versioned system layer | `/System/Library` | `GNUstep/System` | `System/` |
 | Shared payload, one copy per machine | `/Applications/*.app` | `GNUstep/Local` | `Applications/` |
-| Per-user state outside the container | `~/Library/{Preferences,Application Support}` | `~/GNUstep/Library` | `Support/Applications/{Internal,Private,Public}` |
+| Per-user state outside the container | `~/Library/{Preferences,Application Support}` | `~/GNUstep/Library` | `Support/Applications/{Internal,Protected,Private,Public}` |
 | The disposable container | the `.app` bundle shell | the `.app` bundle shell | `Prefixes/<name>` |
 | Replace without losing state | delete and reinstall the `.app` | same | `compose --rebuild` |
 
@@ -93,8 +93,9 @@ runtime/prefix hygiene rules below exist at all.
 │   └── Visual CXX/{x64,x86}      MS VC++/CRT, sha256 MANIFEST
 ├── Support/                      persistent data
 │   ├── Applications/
-│   │   ├── Internal/             Local      (machine-local app data)
-│   │   ├── Private/              Roaming    (per-user app data)
+│   │   ├── Internal/             AppData/Local
+│   │   ├── Protected/            AppData/LocalLow   (low-integrity; Unity saves)
+│   │   ├── Private/              AppData/Roaming
 │   │   ├── Public/               ProgramData
 │   │   └── Registries/<app>/     per-app registry fragments (System, User)
 │   ├── Prefixes/                 prefix-scoped state
@@ -117,8 +118,12 @@ Invariants:
   pool. Deleting it must not lose persistent data.
 - `System` is read-only inside `run`. Components are either symlinked into the
   prefix (DLL/font sets) or installed into it (MSIs, winetricks).
-- `Support/Applications/{Internal,Private,Public}` is mutable user data: it must
-  never be hardlink-deduped.
+- `Support/Applications/{Internal,Protected,Private,Public}` is mutable user data:
+  it must never be hardlink-deduped. The four buckets are Windows' four AppData
+  locations: Local, LocalLow, Roaming, ProgramData. `LocalLow` was missing at
+  first, which meant `verify` could not report it and `--rebuild` discarded it in
+  silence — the reason the bucket is named after what it holds rather than after a
+  tier of privacy.
 - `Support/Applications/Registries/` is part of the pool's source of truth. Never
   symlinked into a prefix, never deduped.
 - `Support/Cache/` is runtime state: never shared by inode, never referenced from

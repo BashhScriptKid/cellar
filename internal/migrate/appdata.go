@@ -26,7 +26,7 @@ type AppDataOptions struct {
 	WineUser   string
 	Only       []string
 	Exclude    []string
-	Scopes     []string // "local", "roaming", "program-data"
+	Scopes     []string // "local", "local-low", "roaming", "program-data"
 }
 
 var validNamespaceRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
@@ -313,6 +313,9 @@ func scanAppDataCandidates(cfh internal.CellarFH, prefix, userDir string, scopes
 		case "local":
 			dir = filepath.Join(userDir, "AppData/Local")
 			bucket = "Internal"
+		case "local-low":
+			dir = filepath.Join(userDir, "AppData/LocalLow")
+			bucket = "Protected"
 		case "roaming":
 			dir = filepath.Join(userDir, "AppData/Roaming")
 			bucket = "Private"

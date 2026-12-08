@@ -274,6 +274,11 @@ func linkAppDataEntries(cfh internal.CellarFH, prefix, userDir string, m interna
 				return err
 			}
 		}
+		if entry.LocalLow != "" {
+			if err := linkAppData(cfh, entry.LocalLow, filepath.Join(userDir, "AppData/LocalLow", entry.App), dryRun); err != nil {
+				return err
+			}
+		}
 		if entry.Roaming != "" {
 			if err := linkAppData(cfh, entry.Roaming, filepath.Join(userDir, "AppData/Roaming", entry.App), dryRun); err != nil {
 				return err

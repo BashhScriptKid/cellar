@@ -188,6 +188,7 @@ func scanUnlinkedAppData(prefixDir string) []string {
 			}
 			uDir := filepath.Join(usersDir, uname)
 			scanDir(filepath.Join(uDir, "AppData/Local"), "Local")
+			scanDir(filepath.Join(uDir, "AppData/LocalLow"), "LocalLow")
 			scanDir(filepath.Join(uDir, "AppData/Roaming"), "Roaming")
 		}
 	}

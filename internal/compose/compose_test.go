@@ -449,3 +449,28 @@ func TestComposeAppliesDOSDevices(t *testing.T) {
 		t.Error("c: was overwritten")
 	}
 }
+
+// LocalLow is Windows' fourth AppData location (low-integrity processes, and
+// Unity's persistentDataPath). It lives in Protected/ like the others live in
+// Internal/Private/Public.
+func TestComposeLinksLocalLow(t *testing.T) {
+	cfh := mustPool(t)
+	prefix := filepath.Join(cfh.Prefixes, "p")
+	testutil.MakePrefix(t, prefix)
+	userDir := filepath.Join(prefix, "drive_c/users", "alice")
+
+	testutil.WriteFile(t, filepath.Join(cfh.SupportApplications, "Protected", "Game", "save.dat"), "x")
+	m := internal.NewManifest(cfh, "p", "System/Wine/x")
+	m.WineUser = "alice"
+	m.AppData = []internal.ManifestAppData{{App: "Game", LocalLow: "Protected/Game"}}
+
+	if err := linkAppDataEntries(cfh, prefix, userDir, m, false); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(userDir, "AppData/LocalLow/Game")
+	if target, err := os.Readlink(link); err != nil {
+		t.Fatalf("LocalLow not linked: %v", err)
+	} else if target != filepath.Join(cfh.SupportApplications, "Protected", "Game") {
+		t.Errorf("LocalLow -> %q", target)
+	}
+}

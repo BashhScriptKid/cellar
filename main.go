@@ -534,7 +534,7 @@ func cmdMigrateAppData(cfh internal.CellarFH, args []string) error {
 	var only, exclude, scopes multiFlag
 	fs.Var(&only, "only", "migrate specific app name (repeatable)")
 	fs.Var(&exclude, "exclude", "exclude glob pattern (repeatable)")
-	fs.Var(&scopes, "scope", "scope to scan: local, roaming, program-data (repeatable)")
+	fs.Var(&scopes, "scope", "scope to scan: local, local-low, roaming, program-data (repeatable)")
 	parseVerbFlags(fs, args)
 
 	if fs.NArg() < 1 {

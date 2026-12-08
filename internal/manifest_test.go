@@ -237,3 +237,28 @@ func TestManifestValidatesMountsAndDOSDevices(t *testing.T) {
 		}
 	}
 }
+
+// Every AppData target must stay inside Support/Applications, and an app name
+// must be usable as one path component.
+func TestManifestValidatesAppDataPaths(t *testing.T) {
+	good := Manifest{
+		Runner: "r", AppDrive: "d", UnixDrive: "x",
+		AppData: []ManifestAppData{{App: "Game", LocalLow: "Protected/Game", Local: "Internal/Game"}},
+	}
+	if err := good.Validate(); err != nil {
+		t.Fatalf("valid manifest rejected: %v", err)
+	}
+	for name, entry := range map[string]ManifestAppData{
+		"absolute": {App: "Game", Local: "/etc"},
+		"climbing": {App: "Game", Roaming: "../outside"},
+		"unclean":  {App: "Game", ProgramData: "Public/../../etc"},
+		"no app":   {Local: "Internal/x"},
+		"slash":    {App: "a/b", Local: "Internal/x"},
+		"dotdot":   {App: "..", Local: "Internal/x"},
+	} {
+		m := Manifest{Runner: "r", AppDrive: "d", UnixDrive: "x", AppData: []ManifestAppData{entry}}
+		if err := m.Validate(); err == nil {
+			t.Errorf("%s: accepted, want an error", name)
+		}
+	}
+}
