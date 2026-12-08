@@ -233,13 +233,18 @@ Three things it found while being written:
   and `/home` with empty tmpfs. A binary living in either place was invisible
   inside, so the session died with ENOENT *after* the prefix had been mounted.
   `run` now copies itself to the runtime directory when that would happen.
-- Wine asks "download Wine Mono and Wine Gecko?" with a **GUI dialog** the first
-  time a prefix boots, so a compose on a machine nobody is sitting at never
-  returns. `wineboot` now runs with `WINEDLLOVERRIDES=mscoree,mshtml=` and no
-  `DISPLAY` — Wine's own documented way to decline — and compose installs Mono and
-  Gecko from `System/Mono` and `System/Gecko` when the manifest asks. A bootstrap
-  that hangs anyway (it has been seen stuck in `InstallHinfSection`) now fails
-  after `CELLAR_BOOTSTRAP_TIMEOUT` (15m) instead of waiting forever.
+- Wine offers to install Wine Mono (and Gecko) whenever something loads
+  `mscoree`, and it does that with a download dialog. A prefix Cellar composed was
+  getting **228 MB of Wine Mono it had never asked for**, and anything opening that
+  prefix outside Cellar — `winecfg`, a `wine` command typed by hand — could be
+  asked again. So a prefix that does not declare `mono` now says so in its own
+  registry, in `HKCU\Software\Wine\DllOverrides`: `mscoree` and `mshtml`
+  `disabled`. That is the prefix answering the question, not an environment
+  variable covering only the processes Cellar starts. A prefix that does declare
+  `mono` gets the payload from `System/Mono`, off the network.
+  `wineboot` additionally runs with the same overrides and no `DISPLAY`, and a
+  bootstrap that hangs (it has been seen stuck in `InstallHinfSection`) fails after
+  `CELLAR_BOOTSTRAP_TIMEOUT` (15m) rather than waiting forever.
 - `wineboot` gives every shell folder an empty subdirectory (`Pictures/Screenshots`),
   so "not empty" reported a freshly composed prefix as holding state a rebuild
   would destroy. `HasContent` asks what Cellar means: is there a file anywhere.

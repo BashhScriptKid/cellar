@@ -169,6 +169,23 @@ func Run(cfh internal.CellarFH, opts Options) error {
 		_ = runWineEnv(prefix, "", wineServer, "-w")
 	}
 
+	// 2b. A prefix that does not ask for Mono says so in its own registry.
+	//
+	// The environment override only covers processes Cellar starts. Anything else
+	// opening the prefix — winecfg, a wine command typed by hand — finds a prefix
+	// with no Mono and asks, with a download dialog, whether to install it. Writing
+	// the override into HKCU\Software\Wine\DllOverrides makes the prefix answer
+	// that itself, once, whether or not Cellar is involved.
+	//
+	// Written by editing the user hive rather than by running `reg add`: this is
+	// the same additive seed the rest of the pool uses, it needs no Wine, and it
+	// cannot half-succeed.
+	if m.Mono == "" {
+		if err := disableMonoPrompts(prefix, opts.DryRun); err != nil {
+			return err
+		}
+	}
+
 	// 3. Drive mappings (dosdevices)
 	if err := setupDrives(cfh, prefix, m, opts.DryRun); err != nil {
 		return err
@@ -351,6 +368,35 @@ func linkAppDataEntries(cfh internal.CellarFH, prefix, userDir string, m interna
 // seedPrefixFragment applies a whole-prefix capture — the state a prefix had
 // before Cellar described it per app — from Support/Prefixes/Registries/<prefix>.
 // Additive like every other seed: it adds keys, never prunes the hive.
+// disableMonoPrompts writes the two DLL overrides that stop Wine asking whether to
+// install Mono and Gecko, into the prefix's own user hive.
+func disableMonoPrompts(prefix string, dryRun bool) error {
+	const fragment = `WINE REGISTRY Version 2
+;; Cellar: this prefix does not use Wine Mono or Gecko, and says so, so that Wine
+;; does not offer to download them the next time anything opens it.
+[Software\\Wine\\DllOverrides] 1700000000
+"mscoree"="disabled"
+"mshtml"="disabled"
+`
+	if dryRun {
+		fmt.Fprintf(os.Stderr, "+ seed HKCU\\Software\\Wine\\DllOverrides (mscoree, mshtml = disabled)\n")
+		return nil
+	}
+	dir, err := os.MkdirTemp("", "cellar-nomono-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	frag := filepath.Join(dir, "User.reg")
+	if err := os.WriteFile(frag, []byte(fragment), 0o644); err != nil {
+		return err
+	}
+	if err := mergeFragmentInProcess(frag, filepath.Join(prefix, "user.reg"), "HKCU"); err != nil {
+		return fmt.Errorf("record that this prefix has no Mono: %w", err)
+	}
+	return nil
+}
+
 func seedPrefixFragment(cfh internal.CellarFH, prefix string, m internal.Manifest, dryRun bool) error {
 	fragDir := filepath.Join(cfh.SupportPrefixesRegistries, m.Prefix)
 	for _, h := range []struct{ frag, hive, scope string }{

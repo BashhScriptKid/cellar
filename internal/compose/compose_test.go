@@ -479,3 +479,39 @@ func TestComposeLinksLocalLow(t *testing.T) {
 		t.Errorf("LocalLow -> %q", target)
 	}
 }
+
+// A prefix that does not use Mono says so in its own user hive, so that anything
+// opening it later — winecfg, a wine command typed by hand — does not offer to
+// download it.
+func TestDisableMonoPromptsWritesTheOverrides(t *testing.T) {
+	prefix := t.TempDir()
+	testutil.Hive(t, filepath.Join(prefix, "user.reg"), `Software\Wine`, map[string]string{"Version": `"10.0"`})
+
+	if err := disableMonoPrompts(prefix, false); err != nil {
+		t.Fatalf("disableMonoPrompts: %v", err)
+	}
+
+	body := testutil.ReadFile(t, filepath.Join(prefix, "user.reg"))
+	for _, want := range []string{`[Software\\Wine\\DllOverrides]`, `"mscoree"="disabled"`, `"mshtml"="disabled"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("user.reg is missing %s:\n%s", want, body)
+		}
+	}
+	// The rest of the hive is untouched: this is a seed, not a rewrite.
+	if !strings.Contains(body, `"Version"="10.0"`) {
+		t.Error("the existing hive content was lost")
+	}
+}
+
+func TestDisableMonoPromptsDryRunChangesNothing(t *testing.T) {
+	prefix := t.TempDir()
+	testutil.Hive(t, filepath.Join(prefix, "user.reg"), `Software\Wine`, map[string]string{"Version": `"10.0"`})
+	before := testutil.ReadFile(t, filepath.Join(prefix, "user.reg"))
+
+	if err := disableMonoPrompts(prefix, true); err != nil {
+		t.Fatalf("dry run: %v", err)
+	}
+	if after := testutil.ReadFile(t, filepath.Join(prefix, "user.reg")); after != before {
+		t.Error("a dry run changed the hive")
+	}
+}
