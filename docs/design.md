@@ -162,8 +162,9 @@ disposable.
 installers'; wineboot recreates `explorer.exe`, `help/`, `mono/` and the rest on
 demand. Sweeping them into `Anomalies/` would leave a prefix full of links to
 files wineboot is about to write again, for no gain. The exception is a
-configuration file there (`.ini`, `.cfg`, `.dat`, `.xml`, ...) — settings and
-licences are the one thing in `windows/` that a rebuild cannot regenerate.
+configuration file there (`.ini`, `.cfg`, `.dat`, `.xml`, licences) — settings and
+licences are the one thing in `windows/` that a rebuild cannot regenerate. Logs
+(`.txt`) are explicitly not kept: that is what they are.
 
 The boundary rule makes the sweep self-maintaining: a whole rogue directory moves
 in one piece and one symlink goes back in its place, so writes into that subtree

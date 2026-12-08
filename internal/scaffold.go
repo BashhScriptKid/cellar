@@ -262,8 +262,11 @@ func isUserHome(rel string) bool {
 // and Wine does not: settings, licences, keys. Everything else there is Wine's.
 var windowsConfigExts = map[string]struct{}{
 	".ini": {}, ".cfg": {}, ".conf": {}, ".dat": {}, ".properties": {},
-	".json": {}, ".xml": {}, ".lic": {}, ".key": {}, ".txt": {},
+	".json": {}, ".xml": {}, ".lic": {}, ".key": {},
 }
+
+// No ".txt": that is what installers write their logs to (dd_SetupUtility.txt),
+// and a log is the one thing in windows/ that really is disposable.
 
 func isWindowsConfigFile(name string) bool {
 	_, ok := windowsConfigExts[strings.ToLower(filepath.Ext(name))]
