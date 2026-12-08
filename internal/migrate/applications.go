@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"Cellar/internal"
@@ -62,21 +61,6 @@ type ExtractedApp struct {
 type ApplicationsResult struct {
 	Apps    []ExtractedApp
 	Skipped []string
-}
-
-// AppNames returns the deduplicated list of extracted application names ready
-// to be appended to manifest.Apps.
-func (r ApplicationsResult) AppNames() []string {
-	seen := make(map[string]struct{}, len(r.Apps))
-	names := make([]string, 0, len(r.Apps))
-	for _, a := range r.Apps {
-		if _, ok := seen[a.Name]; !ok {
-			seen[a.Name] = struct{}{}
-			names = append(names, a.Name)
-		}
-	}
-	sort.Strings(names)
-	return names
 }
 
 // Applications extracts user-installed application directories from
