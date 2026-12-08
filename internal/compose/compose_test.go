@@ -222,6 +222,11 @@ func mustPool(t *testing.T) internal.CellarFH {
 	if err != nil {
 		t.Fatalf("NewCellarFH: %v", err)
 	}
+	// A pool fixture starts as a real pool: compose lays the hierarchy down, and a
+	// test that asserts "compose changed nothing" must not be measuring that.
+	if err := internal.EnsurePoolDirs(cfh); err != nil {
+		t.Fatalf("EnsurePoolDirs: %v", err)
+	}
 	return cfh
 }
 

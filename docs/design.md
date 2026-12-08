@@ -132,6 +132,23 @@ Invariants:
 - `User/` must be a real directory. `bwrap` refuses to mount over a symlink
   destination.
 
+## The pool's shape
+
+The Cellar File Hierarchy is a fixed list — `Applications/`, `NT Objects/`,
+`Prefixes/`, `Profile/`, `Support/…`, `System/`, `Unix/`, `User/` — and it exists
+whether or not anything is in it. The list lives in `internal/cfh` as relative
+paths, so the code, the fixture pools and this document cannot disagree about it,
+and `Layout.PoolDirs()` is that list resolved against a root.
+
+Every verb that writes to a pool lays it down first (`EnsurePoolDirs`), because
+the alternative is what the pool had before: each verb creating the pieces it
+happened to need, so its shape depended on which commands had been run in it. A
+dry run does not: `-n` changes nothing, including the shape.
+
+`verify` is read-only, so instead it reports what is missing — an empty
+`NT Objects/` says "no view is mounted" and an empty `Profile/` says "no shared
+home yet", but a *missing* one says the pool was assembled by hand.
+
 ## Where a badly behaved installer's files go
 
 Not every installer uses Program Files and AppData. Cellar's answer is a fixed
@@ -261,10 +278,10 @@ There is no manifest field and no pool state here: a view is not state, it is a
 lens on state. The lens holder goes; the shelf it stands on is part of the pool.
 
 `Profile/` is the same kind of thing and follows the same rule: it is a declared
-top-level pool directory (`Layout.Profile`), it exists whether or not a persona
-lives in it, and an empty one says "no shared home yet" rather than being absence.
-Both are created by `NewCellarFH`'s siblings — `cellar nt_objectmount` and
-`cellar profile new` — and neither is ever removed by Cellar.
+top-level pool directory, it exists whether or not a persona lives in it, and an
+empty one says "no shared home yet" rather than being absence. Both are part of
+the hierarchy laid down by any writing verb, and neither is ever removed by
+Cellar.
 
 ## Shared profiles: one home for many prefixes
 

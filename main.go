@@ -268,7 +268,7 @@ func cmdNew(cfh internal.CellarFH, args []string) error {
 	}
 	manifest := internal.NewManifest(cfh, name, *runner)
 
-	if err := os.MkdirAll(cfh.Manifests, 0o755); err != nil {
+	if err := internal.EnsurePoolDirs(cfh); err != nil {
 		return err
 	}
 	dest := filepath.Join(cfh.Manifests, name+".toml")
@@ -440,6 +440,11 @@ func cmdImport(cfh internal.CellarFH, args []string) error {
 	if fs.NArg() < 1 {
 		return fmt.Errorf("usage: cellar import [--name <name>] [--move link|keep|delete] [--force] [-n] <prefix-path-or-name>")
 	}
+	if !*dryRun {
+		if err := internal.EnsurePoolDirs(cfh); err != nil {
+			return err
+		}
+	}
 	return migrate.Import(cfh, migrate.ImportOptions{
 		SourcePrefix: fs.Arg(0),
 		Name:         *name,
@@ -471,6 +476,9 @@ func cmdNTObjectMount(cfh internal.CellarFH, args []string) error {
 		return err
 	}
 
+	if err := internal.EnsurePoolDirs(cfh); err != nil {
+		return err
+	}
 	mountpoint := cfh.NTObjectsDir(name)
 	if obfs.Mounted(mountpoint) {
 		return fmt.Errorf("%s is already mounted at %s (cellar nt_objectumount %s)", name, mountpoint, name)
@@ -689,6 +697,9 @@ func cmdProfile(cfh internal.CellarFH, args []string) error {
 			return fmt.Errorf("usage: cellar profile new <name> [dir...]")
 		}
 		name := rest[0]
+		if err := internal.EnsurePoolDirs(cfh); err != nil {
+			return err
+		}
 		root := cfh.SharedProfileDir(name)
 		for _, dir := range append([]string{"."}, rest[1:]...) {
 			if dir != "." && strings.ContainsAny(dir, "/\\") {
@@ -782,6 +793,11 @@ func cmdAdopt(cfh internal.CellarFH, args []string) error {
 		skipped[s] = true
 	}
 	dryRun := !*apply || *dryRunFlag
+	if !dryRun {
+		if err := internal.EnsurePoolDirs(cfh); err != nil {
+			return err
+		}
+	}
 
 	for _, arg := range fs.Args() {
 		name, err := internal.NameFromArg(arg)

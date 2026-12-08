@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+
+	"Cellar/internal/cfh"
 )
 
 // Pure path layout (no env lookups, no I/O, deterministic string math).
@@ -32,7 +34,7 @@ type Layout struct {
 	SupportApplicationsProtected  string
 	SupportApplicationsRegistries string
 	SupportCaches                 string
-	Backup                        string
+	SupportBackup                 string
 	User                          string
 	Unix                          string
 	// NTObjects is where nt_objectmount projects a prefix's object manager
@@ -59,6 +61,10 @@ func NewLayout(root string) Layout {
 		Manifests:                     filepath.Join(prefixes, ".manifests"),
 		System:                        filepath.Join(root, "System"),
 		Applications:                  filepath.Join(root, "Applications"),
+		User:                          filepath.Join(root, "User"),
+		Unix:                          filepath.Join(root, "Unix"),
+		Profile:                       filepath.Join(root, "Profile"),
+		NTObjects:                     filepath.Join(root, "NT Objects"),
 		Support:                       support,
 		SupportPrefixes:               filepath.Join(support, "Prefixes"),
 		SupportPrefixesRegistries:     filepath.Join(support, "Prefixes", "Registries"),
@@ -67,18 +73,14 @@ func NewLayout(root string) Layout {
 		SupportPrefixesLibraries:      filepath.Join(support, "Prefixes", "Libraries"),
 		SupportPrefixesMounts:         filepath.Join(support, "Prefixes", "Mounts"),
 		SupportFonts:                  filepath.Join(support, "Fonts"),
+		SupportCaches:                 filepath.Join(support, "Cache"),
+		SupportBackup:                 filepath.Join(support, "Backup"),
 		SupportApplications:           filepath.Join(support, "Applications"),
 		SupportApplicationsInternal:   filepath.Join(support, "Applications", "Internal"),
 		SupportApplicationsPrivate:    filepath.Join(support, "Applications", "Private"),
 		SupportApplicationsPublic:     filepath.Join(support, "Applications", "Public"),
 		SupportApplicationsProtected:  filepath.Join(support, "Applications", "Protected"),
 		SupportApplicationsRegistries: filepath.Join(support, "Applications", "Registries"),
-		SupportCaches:                 filepath.Join(support, "Cache"),
-		Backup:                        filepath.Join(support, "Backup"),
-		User:                          filepath.Join(root, "User"),
-		Unix:                          filepath.Join(root, "Unix"),
-		Profile:                       filepath.Join(root, "Profile"),
-		NTObjects:                     filepath.Join(root, "NT Objects"),
 	}
 }
 
@@ -223,4 +225,43 @@ func NewCellarFH(root string) (CellarFH, error) {
 		DefaultUser:   defaultUser,
 		WinetricksBin: winetricks,
 	}, nil
+}
+
+// PoolDirs lists the Cellar File Hierarchy: the directories a pool is made of
+// whether or not anything has been put in them yet.
+//
+// The list itself lives in package cfh so the test fixtures use the same one.
+// Two copies of the pool's shape drift, and the drift shows up as a test that
+// fails for a reason nobody can see.
+func (l Layout) PoolDirs() []string {
+	dirs := make([]string, 0, len(cfh.Dirs))
+	for _, rel := range cfh.Dirs {
+		dirs = append(dirs, filepath.Join(l.Root, rel))
+	}
+	return dirs
+}
+
+// EnsurePoolDirs lays down the Cellar File Hierarchy. Every verb that writes to a
+// pool calls it first, because "the pool is missing Profile/" is a state nobody
+// should have to discover: it is the same four lines of mkdir -p in every place
+// that matters, and now it is one function.
+func EnsurePoolDirs(cfh CellarFH) error {
+	for _, dir := range cfh.PoolDirs() {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// MissingPoolDirs reports the CFH directories a pool does not have. Read-only, so
+// verify can use it without making the thing it is checking true by accident.
+func MissingPoolDirs(cfh CellarFH) []string {
+	var missing []string
+	for _, dir := range cfh.PoolDirs() {
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			missing = append(missing, dir)
+		}
+	}
+	return missing
 }

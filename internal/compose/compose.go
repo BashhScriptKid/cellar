@@ -51,6 +51,12 @@ func Run(cfh internal.CellarFH, opts Options) error {
 		return fmt.Errorf("runner is required in manifest %s", manifestPath)
 	}
 
+	// A dry run changes nothing, including the pool's shape.
+	if !opts.DryRun {
+		if err := internal.EnsurePoolDirs(cfh); err != nil {
+			return err
+		}
+	}
 	prefix := filepath.Join(cfh.Prefixes, m.Prefix)
 
 	// An NT object view of this prefix is a read-only projection of a running

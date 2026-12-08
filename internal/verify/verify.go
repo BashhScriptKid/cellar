@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"Cellar/internal"
 )
@@ -42,6 +43,20 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	poolFail := func(format string, args ...any) {
 		fmt.Fprintf(os.Stderr, "verify: FAIL "+format+"\n", args...)
 		failures++
+	}
+
+	// The Cellar File Hierarchy is the pool's shape, so a missing piece is worth
+	// saying out loud: the fix is "any writing verb will put it back", but nothing
+	// should have to guess that a pool is missing its Profile directory.
+	if missing := internal.MissingPoolDirs(cfh); len(missing) > 0 {
+		shown := missing
+		suffix := ""
+		if len(shown) > 3 {
+			shown = shown[:3]
+			suffix = fmt.Sprintf(", and %d more", len(missing)-3)
+		}
+		poolWarn("%d Cellar File Hierarchy directories missing: %s%s (compose, import, adopt or run will create them)",
+			len(missing), strings.Join(shown, ", "), suffix)
 	}
 
 	verifyPoolInvariants(cfh, poolWarn, poolFail)

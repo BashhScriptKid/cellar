@@ -14,6 +14,8 @@ import (
 	"os/user"
 	"path/filepath"
 	"testing"
+
+	"Cellar/internal/cfh"
 )
 
 // NewPool builds a throwaway pool and points the environment at it, returning
@@ -23,8 +25,9 @@ import (
 // agrees with the returned path, and HOME is redirected so checks against
 // ~/.wine and the wine guard cannot depend on the machine running the tests.
 //
-// This package deliberately does not import Cellar/internal: package-internal
-// tests import testutil, so importing internal here would close a cycle. Test
+// This package does not import Cellar/internal: package-internal tests import
+// testutil, so that would close a cycle. It does import Cellar/internal/cfh, which
+// is a leaf, precisely so the fixture pool has the same shape as a real one. Test
 // packages that want a CellarFH wrap NewPool themselves (mustPool in each).
 func NewPool(t *testing.T) string {
 	t.Helper()
@@ -37,15 +40,10 @@ func NewPool(t *testing.T) string {
 	t.Setenv("WIN_ROOT", root)
 	t.Setenv("HOME", home)
 
-	for _, dir := range []string{
-		"Prefixes/.manifests",
-		"Applications",
-		"System",
-		"Support",
-		"Support/Applications",
-		"User",
-		"Unix",
-	} {
+	// The whole Cellar File Hierarchy: a fixture is a real pool, so a test that
+	// asserts "nothing changed" measures the thing it means to measure rather than
+	// the fixture growing its own skeleton.
+	for _, dir := range cfh.Dirs {
 		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
 			t.Fatal(err)
 		}

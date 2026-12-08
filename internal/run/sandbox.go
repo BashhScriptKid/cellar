@@ -23,14 +23,14 @@ func buildBwrapArgs(cfh internal.CellarFH, m internal.Manifest, prefix, prefixBi
 		homeBind = cfh.User
 	}
 
-	// bwrap refuses a bind whose source is missing, so the pool directories the
-	// sandbox needs are created first: a pool that has not composed anything yet is
-	// still allowed to run a tool.
+	// bwrap refuses a bind whose source is missing, so the pool is laid down first:
+	// a pool that has not composed anything yet is still allowed to run a tool.
 	if !dryRun {
-		for _, dir := range []string{cfh.System, cfh.Applications, cfh.Support, homeBind} {
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				return nil, err
-			}
+		if err := internal.EnsurePoolDirs(cfh); err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(homeBind, 0o755); err != nil {
+			return nil, err
 		}
 	}
 

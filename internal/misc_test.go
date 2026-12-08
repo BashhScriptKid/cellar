@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -109,5 +110,45 @@ func TestDriftNamesProfileCacheAndAnomalies(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Errorf("reasons do not mention %q:\n%s", want, joined)
 		}
+	}
+}
+
+// The Cellar File Hierarchy is one list: a fixture pool starts complete, creating
+// it is one call, and a pool missing a piece says so.
+func TestPoolHierarchy(t *testing.T) {
+	cfh := mustPool(t)
+	skeleton := cfh.PoolDirs()
+	if len(skeleton) < 20 {
+		t.Fatalf("PoolDirs has %d entries; the hierarchy is bigger than that", len(skeleton))
+	}
+	for _, want := range []string{cfh.NTObjects, cfh.Profile, cfh.Unix, cfh.Applications, cfh.SupportPrefixesCore} {
+		found := false
+		for _, dir := range skeleton {
+			if dir == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s is not part of the hierarchy", want)
+		}
+	}
+
+	// The fixture is a real pool, so nothing is missing to begin with.
+	if missing := MissingPoolDirs(cfh); len(missing) != 0 {
+		t.Errorf("a fixture pool is missing %v", missing)
+	}
+
+	// Take one away: it is reported, and any writing verb would put it back.
+	if err := os.Remove(cfh.NTObjects); err != nil {
+		t.Fatal(err)
+	}
+	if missing := MissingPoolDirs(cfh); len(missing) != 1 || missing[0] != cfh.NTObjects {
+		t.Errorf("missing = %v, want just %s", missing, cfh.NTObjects)
+	}
+	if err := EnsurePoolDirs(cfh); err != nil {
+		t.Fatalf("EnsurePoolDirs: %v", err)
+	}
+	if missing := MissingPoolDirs(cfh); len(missing) != 0 {
+		t.Errorf("after EnsurePoolDirs these are still missing: %v", missing)
 	}
 }
