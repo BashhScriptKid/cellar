@@ -207,6 +207,12 @@ It is a **projection**, and saying exactly what that means is the whole design:
   `NtOpenDirectoryObject` / `NtQueryDirectoryObject` from `\` and prints
   `<path>\t<type>\t<target>`. Both widths are embedded in the binary, because a
   win32 prefix can only run the 32-bit probe.
+- **The probe is part of the binary, so it never lands in the pool.** It is written
+  to `$XDG_RUNTIME_DIR/cellar/tools/` when it is needed, and a session already
+  binds that directory, so Wine sees it as a `Z:` path with no extra arguments.
+  `System/` is the component layer — payloads a prefix consumes, immutable by rule
+  — and a copy of a byte blob from the executable would be a second source of truth
+  that goes stale the first time the binary is upgraded.
 - **The probe runs through `run`, not beside it.** It is a Windows process, so it
   goes where every other Windows process goes: a discarding overlay session
   (`cellar run --discard <prefix> <probe> -- -o <path>`). The prefix on disk is

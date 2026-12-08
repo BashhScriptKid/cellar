@@ -79,16 +79,19 @@ func Unmount(mountpoint string) error {
 	if err := syscall.Unmount(mountpoint, syscall.MNT_DETACH); err == nil {
 		return nil
 	}
-	for _, tool := range []string{"fusermount3", "fusermount"} {
-		path, err := exec.LookPath(tool)
+	// fusermount needs an entry in /etc/mtab, which a mount made through the
+	// mount(2) syscall does not have; umount(8) is setuid and does not care.
+	for _, attempt := range [][]string{
+		{"fusermount3", "-u", mountpoint},
+		{"fusermount", "-u", mountpoint},
+		{"umount", mountpoint},
+	} {
+		path, err := exec.LookPath(attempt[0])
 		if err != nil {
 			continue
 		}
-		if out, err := exec.Command(path, "-u", mountpoint).CombinedOutput(); err == nil {
+		if err := exec.Command(path, attempt[1:]...).Run(); err == nil && !Mounted(mountpoint) {
 			return nil
-		} else if !strings.Contains(string(out), "not found") {
-			// Try the next tool; fusermount3 exits non-zero when the mount is already gone.
-			_ = out
 		}
 	}
 	if Mounted(mountpoint) {

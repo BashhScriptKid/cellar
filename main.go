@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -499,6 +500,9 @@ func cmdNTObjectMount(cfh internal.CellarFH, args []string) error {
 	if err := child.Start(); err != nil {
 		return fmt.Errorf("start obfs: %w", err)
 	}
+	if err := os.MkdirAll(filepath.Dir(obfsPidPath(cfh, name)), 0o755); err == nil {
+		_ = os.WriteFile(obfsPidPath(cfh, name), []byte(fmt.Sprintf("%d\n", child.Process.Pid)), 0o644)
+	}
 	// Detach: the daemon outlives this process and is reaped by init.
 	_ = child.Process.Release()
 
@@ -554,6 +558,9 @@ func cmdNTObjectUmount(cfh internal.CellarFH, args []string) error {
 
 	for _, name := range targets {
 		mountpoint := cfh.NTObjectsDir(name)
+		// Ask the daemon first: it made the mount, so it can unmount it without
+		// anyone needing privileges. Only if that fails do we unmount from outside.
+		stopOBFSDaemon(cfh, name)
 		if err := obfs.Unmount(mountpoint); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
@@ -584,6 +591,32 @@ func cmdNTObjectUmount(cfh internal.CellarFH, args []string) error {
 	return nil
 }
 
+// stopOBFSDaemon signals the daemon for a prefix and waits for its mount to go.
+func stopOBFSDaemon(cfh internal.CellarFH, name string) {
+	pidPath := obfsPidPath(cfh, name)
+	data, err := os.ReadFile(pidPath)
+	if err != nil {
+		return
+	}
+	pid := 0
+	if _, err := fmt.Sscanf(strings.TrimSpace(string(data)), "%d", &pid); err != nil || pid <= 0 {
+		return
+	}
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return
+	}
+	_ = proc.Signal(syscall.SIGTERM)
+	mountpoint := cfh.NTObjectsDir(name)
+	for i := 0; i < 100; i++ {
+		if !obfs.Mounted(mountpoint) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	_ = os.Remove(pidPath)
+}
+
 // cmdOBFuse is the daemon behind nt_objectmount. It serves the mount until the
 // kernel tells it the mount is gone.
 func cmdOBFuse(cfh internal.CellarFH, args []string) error {
@@ -607,8 +640,26 @@ func cmdOBFuse(cfh internal.CellarFH, args []string) error {
 	if err != nil {
 		return err
 	}
+
+	// This process made the mount, so this process is the one that can take it
+	// down without fighting for privileges.
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT)
+	go func() {
+		<-signals
+		if err := server.Unmount(); err != nil {
+			fmt.Fprintf(os.Stderr, "obfs: unmount: %v\n", err)
+		}
+	}()
+
 	server.Wait()
 	return nil
+}
+
+// obfsPidPath is where nt_objectmount records the pid of the daemon serving a
+// prefix, so nt_objectumount can ask it to unmount itself.
+func obfsPidPath(cfh internal.CellarFH, prefixName string) string {
+	return filepath.Join(internal.RuntimePath(cfh, "obfs"), prefixName+".pid")
 }
 
 // probeSource asks wineserver for the namespace, and degrades to the offline view

@@ -1,6 +1,10 @@
 package internal
 
-import "os"
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+)
 
 // SelfExecutable is the binary to re-exec for work that needs a fresh process (a
 // mount daemon, a session inside a namespace).
@@ -16,4 +20,19 @@ func SelfExecutable() string {
 		return exe
 	}
 	return "/proc/self/exe"
+}
+
+// RuntimePath is where one-shot state lives: session directories, the mount
+// daemon's pid, the probe. It is never inside the pool, because none of it is
+// pool state — it is a copy of something, or a handle on a running process.
+func RuntimePath(cfh CellarFH, sub ...string) string {
+	base := cfh.RuntimeDir
+	if base == "" {
+		if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" {
+			base = filepath.Join(xdg, "cellar")
+		} else {
+			base = filepath.Join(os.TempDir(), fmt.Sprintf("cellar-%d", os.Getuid()))
+		}
+	}
+	return filepath.Join(append([]string{base}, sub...)...)
 }

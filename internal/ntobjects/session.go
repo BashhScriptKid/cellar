@@ -61,9 +61,18 @@ func ProbeViaSession(cfh internal.CellarFH, prefixName, runnerRel, arch, prefixD
 	return NewSnapshot(objects), nil
 }
 
-// InstallProbe puts the embedded probe in the pool's component layer, where the
-// sandbox binds it read-only. It is a component, not state: the same bytes every
-// time, and re-written only when they changed.
+// InstallProbe writes the embedded probe to the runtime directory and returns
+// its path.
+//
+// Not into the pool. System/ is the component layer — payloads a prefix consumes,
+// immutable by rule — and the probe is part of the cellar binary, not a component
+// of any prefix. Writing it into the pool would put a second copy of bytes that
+// live in the executable, and the copy would go stale the first time the binary
+// was upgraded. Under XDG_RUNTIME_DIR it is scratch: recreated when it is missing,
+// gone at logout, and nothing for sync or verify to have an opinion about.
+//
+// It also needs no new bind: a session already binds $XDG_RUNTIME_DIR, so a probe
+// there is visible to Wine as a Z: path with no extra arguments.
 func InstallProbe(cfh internal.CellarFH, arch string) (string, error) {
 	width := "64"
 	if strings.HasPrefix(strings.ToLower(arch), "win32") || arch == "x86" {
@@ -73,18 +82,27 @@ func InstallProbe(cfh internal.CellarFH, arch string) (string, error) {
 	if width == "32" {
 		data = probe32
 	}
-	dir := filepath.Join(cfh.System, "NTObj")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+
+	dir := filepath.Join(runtimeBase(cfh), "tools")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	path := filepath.Join(dir, "ntobjprobe"+width+".exe")
-	if info, err := os.Stat(path); err == nil && info.Size() == int64(len(data)) {
+	// Compare the bytes, not the size: a size check lets an upgraded probe sit next
+	// to a stale one and say nothing.
+	if current, err := os.ReadFile(path); err == nil && string(current) == string(data) {
 		return path, nil
 	}
-	if err := os.WriteFile(path, data, 0o755); err != nil {
+	if err := os.WriteFile(path, data, 0o700); err != nil {
 		return "", err
 	}
 	return path, nil
+}
+
+// runtimeBase is where a session's scratch lives: the same directory the session
+// machinery uses for its own state.
+func runtimeBase(cfh internal.CellarFH) string {
+	return internal.RuntimePath(cfh)
 }
 
 // windowsPath turns a pool path into the drive-Z path Wine sees inside a session.
