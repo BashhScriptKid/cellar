@@ -18,6 +18,10 @@ type Options struct {
 	Args      []string
 	DryRun    bool
 	NoOverlay bool
+	// Discard runs the target without folding its registry changes anywhere: the
+	// session is a tool, not an app. The prefix still gets its overlay, so what the
+	// tool starts cannot reach the prefix on disk.
+	Discard bool
 }
 
 // ExitError carries a non-zero exit code from a child process (wine, launcher, or unshare).
@@ -88,6 +92,10 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	baseSys := cfh.CoreHive(m.Prefix, "system")
 	baseUsr := cfh.CoreHive(m.Prefix, "user")
 	fragDir := filepath.Join(cfh.SupportApplications, "Registries", sessionKey)
+	if opts.Discard {
+		// Nothing to fold: point the fold at a directory that is deleted below.
+		fragDir = filepath.Join(sessDir, "discard")
+	}
 
 	ramSize := os.Getenv("CELLAR_SESSION_RAM")
 	if ramSize == "" {
@@ -137,12 +145,18 @@ func Run(cfh internal.CellarFH, opts Options) error {
 	}
 	defer func() { _ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN) }()
 
-	// Baseline snapshot = compose's snapshot; fall back to live prefix for older prefixes
-	if err := copyFileIfMissing(filepath.Join(prefix, "system.reg"), baseSys); err != nil {
-		return err
-	}
-	if err := copyFileIfMissing(filepath.Join(prefix, "user.reg"), baseUsr); err != nil {
-		return err
+	// Baseline snapshot = compose's snapshot; fall back to live prefix for older prefixes.
+	// A discarding session needs no baseline, and a prefix without a core should not
+	// stop a tool from running.
+	if opts.Discard {
+		baseSys, baseUsr = "", ""
+	} else {
+		if err := copyFileIfMissing(filepath.Join(prefix, "system.reg"), baseSys); err != nil {
+			return err
+		}
+		if err := copyFileIfMissing(filepath.Join(prefix, "user.reg"), baseUsr); err != nil {
+			return err
+		}
 	}
 
 	return runOverlayNamespace(sessDir, prefix, baseSys, baseUsr, fragDir, ramSize, bwrapArgs)

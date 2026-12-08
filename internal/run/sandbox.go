@@ -23,6 +23,17 @@ func buildBwrapArgs(cfh internal.CellarFH, m internal.Manifest, prefix, prefixBi
 		homeBind = cfh.User
 	}
 
+	// bwrap refuses a bind whose source is missing, so the pool directories the
+	// sandbox needs are created first: a pool that has not composed anything yet is
+	// still allowed to run a tool.
+	if !dryRun {
+		for _, dir := range []string{cfh.System, cfh.Applications, cfh.Support, homeBind} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	args := []string{
 		"bwrap",
 		"--unshare-user",
@@ -193,6 +204,9 @@ func MountSession(args []string) error {
 		{baseUsr, filepath.Join(mntDir, "user.reg"), filepath.Join(fragDir, "User.reg")},
 	}
 	for _, h := range hives {
+		if h.base == "" || h.frag == "" {
+			continue // a discarding session folds nothing
+		}
 		if err := absorbHiveInProcess(h.base, h.current, h.frag); err != nil {
 			fmt.Fprintf(os.Stderr, "run: WARN registry absorb (%s): %v\n", filepath.Base(h.frag), err)
 		}
@@ -202,6 +216,9 @@ func MountSession(args []string) error {
 }
 
 func absorbHiveInProcess(basePath, curPath, fragPath string) error {
+	if basePath == "" {
+		return nil
+	}
 	if _, err := os.Stat(basePath); err != nil {
 		return nil
 	}

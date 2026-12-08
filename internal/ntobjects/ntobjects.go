@@ -182,14 +182,22 @@ func ProbePath(arch string) (string, error) {
 // session. It is read-only: the probe opens directory objects and queries them,
 // and Wine writes nothing to the registry for doing so. If the prefix cannot be
 // started, the caller gets an offline snapshot instead of an error.
-func Probe(cfh internal.CellarFH, runnerRel, arch, prefixDir string) *Snapshot {
-	snap, err := probe(cfh, runnerRel, arch, prefixDir)
-	if err != nil {
-		fallback := Offline(cfh, prefixDir)
-		fallback.Err = err
-		return fallback
+func Probe(cfh internal.CellarFH, prefixName, runnerRel, arch, prefixDir string) *Snapshot {
+	// Through a session first: the prefix on disk is untouched even if the probe
+	// or the Wine it starts misbehaves. That needs unshare; without it the direct
+	// run below is still read-only, it is just not isolated.
+	var firstErr error
+	if snap, err := ProbeViaSession(cfh, prefixName, runnerRel, arch, prefixDir); err == nil {
+		return snap
+	} else {
+		firstErr = err
 	}
-	return snap
+	if snap, err := probe(cfh, runnerRel, arch, prefixDir); err == nil {
+		return snap
+	}
+	fallback := Offline(cfh, prefixDir)
+	fallback.Err = firstErr
+	return fallback
 }
 
 func probe(cfh internal.CellarFH, runnerRel, arch, prefixDir string) (*Snapshot, error) {

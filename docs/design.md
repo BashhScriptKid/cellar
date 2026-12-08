@@ -207,9 +207,14 @@ It is a **projection**, and saying exactly what that means is the whole design:
   `NtOpenDirectoryObject` / `NtQueryDirectoryObject` from `\` and prints
   `<path>\t<type>\t<target>`. Both widths are embedded in the binary, because a
   win32 prefix can only run the 32-bit probe.
-- **The probe is read-only.** It opens directories and asks questions; it writes
-  nothing. This is the only place Cellar starts Wine against a prefix outside a
-  session, and it is why the view can be taken on a prefix that is in use.
+- **The probe runs through `run`, not beside it.** It is a Windows process, so it
+  goes where every other Windows process goes: a discarding overlay session
+  (`cellar run --discard <prefix> <probe> -- -o <path>`). The prefix on disk is
+  untouched whatever the probe does, the session folds no registry fragment
+  because a tool is not an app, and no core hive is needed because there is no
+  baseline to diff against. The answer is written to a pool path that the sandbox
+  already binds, rather than piped back through `unshare` and `bwrap`, which
+  cannot be captured.
 - **Directories are directories, links are links.** A `SymbolicLink` object
   becomes a POSIX symlink whose target is the NT path it points at, translated to
   a relative path *inside the view* so following it as far as the view goes
@@ -222,6 +227,10 @@ It is a **projection**, and saying exactly what that means is the whole design:
 - **`/` inside an NT name is escaped** as `%2F`. NT names cannot contain the
   namespace separator, but they can contain a slash, and a slash would break
   lookup.
+
+`cellar run --discard` is the flag that makes a tool session possible: no
+baseline, no fold, fragment directory pointed at a scratch path and deleted with
+the session. It is what any future inspector or one-shot helper should use.
 
 **Refresh is on a timer, not a watch.** A directory listing is reused for a TTL
 (default 2s) before the probe runs again, because each probe costs one Wine

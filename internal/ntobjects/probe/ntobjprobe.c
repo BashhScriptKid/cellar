@@ -17,6 +17,11 @@
  *
  *   x86_64-w64-mingw32-gcc -Os -s -o ntobjprobe64.exe ntobjprobe.c -lntdll
  *   i686-w64-mingw32-gcc   -Os -s -o ntobjprobe32.exe ntobjprobe.c -lntdll
+ *
+ * Output goes to stdout, or to the file named by -o. The file matters because
+ * Cellar runs the probe inside a run session, where stdout cannot be captured
+ * through unshare and bwrap; the pool path it writes to is bound into the
+ * sandbox, so the host reads the answer straight off disk.
  */
 
 #include <windows.h>
@@ -219,9 +224,22 @@ static void walk(const WCHAR *path, int depth)
     CloseHandle(dir);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     WCHAR root[2] = {L'\\', L'\0'};
+    int i;
+
+    for (i = 1; i + 1 < argc; i++) {
+        if (_stricmp(argv[i], "-o") == 0) {
+            if (freopen(argv[i + 1], "wb", stdout) == NULL) {
+                fprintf(stderr, "ntobjprobe: cannot write %s\n", argv[i + 1]);
+                return 2;
+            }
+            i++;
+        }
+    }
+
     walk(root, 0);
+    fflush(stdout);
     return 0;
 }

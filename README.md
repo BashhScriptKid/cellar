@@ -94,6 +94,7 @@ That means it can be validated (`cellar verify`), generated (`cellar import`), d
 | --- | --- |
 | `cellar new <name>` | Write a manifest scaffold |
 | `cellar compose <name>` | Build or re-apply a prefix from its manifest (`--dry-run`, `--refresh`, `--rebuild`; `--rebuild` refuses a prefix whose registry no fragment describes unless `--force`) |
+| `cellar run --discard <prefix> <exe>` | Run a tool instead of an app: overlay, sandbox, nothing folded, no core hive needed |
 | `cellar run <prefix> [app]` | Launch inside a sandboxed, RAM-backed session |
 | `cellar status [--apps]` | Pool inventory: sizes, state, and who owns which app |
 | `cellar verify [--strict] [--deep]` | Read-only check of the whole pool; non-zero exit on failure |
@@ -104,7 +105,7 @@ That means it can be validated (`cellar verify`), generated (`cellar import`), d
 | `cellar migrate-core [prefix…]` | Move fold references from `Support/Cache/Base` into `Support/Prefixes/Core` |
 | `cellar capture <prefix>` | Record what a prefix holds beyond its core, so `--rebuild` can restore it |
 | `cellar adopt <prefix>` | Run every extraction on an existing prefix — apps (including `C:\Games\` style roots), libs, fonts, profile, dosdevices, AppData, cache, anomalies, capture — so it stops being a pet (`--apply`, `--skip`, `--force` for launcher-managed) |
-| `cellar nt_objectmount <prefix>` | Mount the prefix's NT object manager namespace read-only at `/Windows/NT Objects/<prefix>/` (`--porcelain`, `--ttl 2s`) |
+| `cellar nt_objectmount <prefix>` | Mount the prefix's NT object manager namespace read-only at `/Windows/NT Objects/<prefix>/` (`--porcelain`, `--ttl 2s`); the probe runs in a discarding `run` session |
 | `cellar nt_objectumount <prefix>\|--all` | Unmount and remove the mountpoint, leaving nothing behind |
 | `cellar profile [new <name> [dir...]]` | List the shared `%USERPROFILE%` personas, or create one for prefixes to share (`profile = "<name>"` in a manifest) |
 | `cellar registry <parse\|canon\|diff\|fold\|merge\|absorb>` | Inspect and reconcile Wine `.reg` hives |

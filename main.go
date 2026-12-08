@@ -322,6 +322,7 @@ func cmdRun(cfh internal.CellarFH, cli ParsedCLI) error {
 	dryRun := fs.Bool("dry-run", false, "print bwrap command without executing")
 	fs.BoolVar(dryRun, "n", false, "print bwrap command without executing")
 	noOverlay := fs.Bool("no-overlay", false, "run directly against prefix without overlayfs")
+	discard := fs.Bool("discard", false, "run a tool, not an app: fold nothing and need no core")
 	_ = fs.Parse(cli.SubcommandFlags)
 
 	positional := fs.Args()
@@ -344,6 +345,7 @@ func cmdRun(cfh internal.CellarFH, cli ParsedCLI) error {
 		Args:      extra,
 		DryRun:    *dryRun,
 		NoOverlay: *noOverlay,
+		Discard:   *discard,
 	})
 }
 
@@ -619,7 +621,7 @@ type probeSource struct {
 }
 
 func (p probeSource) Snapshot() (*ntobjects.Snapshot, error) {
-	snap := ntobjects.Probe(p.cfh, p.m.Runner, p.m.Arch, p.prefixDir)
+	snap := ntobjects.Probe(p.cfh, p.m.Prefix, p.m.Runner, p.m.Arch, p.prefixDir)
 	return snap, nil
 }
 
