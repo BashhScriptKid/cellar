@@ -23,14 +23,15 @@ import (
 // survived. Everything slow and everything that needs a runtime lives here, which
 // is why it is opt-in:
 //
-//	make deep_test          # CELLAR_TEST_WINE=1 go test ./internal/compose -run Integration
+//	make compose_test       # this package only
+//	make deep_test          # everything, with these included
 //
 // The default suite must stay runnable on a machine with no Wine at all, so this
 // skips unless CELLAR_TEST_WINE is set.
 func requireWine(t *testing.T) (internal.CellarFH, string) {
 	t.Helper()
 	if os.Getenv("CELLAR_TEST_WINE") == "" {
-		t.Skip("integration: set CELLAR_TEST_WINE=1 (or run make deep_test)")
+		t.Skip("integration: set CELLAR_TEST_WINE=1 (or run make compose_test)")
 	}
 
 	// The pool is throwaway; the runner is the real one, linked in so it is inside
