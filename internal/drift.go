@@ -48,7 +48,15 @@ func (d DriftReport) Reasons() []string {
 			d.UntrackedKeys, d.UntrackedValues))
 	}
 	if len(d.UnlinkedAppData) > 0 {
-		reasons = append(reasons, fmt.Sprintf("%d AppData directories not externalized", len(d.UnlinkedAppData)))
+		// Name them: a count tells you something is wrong, the names tell you what.
+		shown := d.UnlinkedAppData
+		suffix := ""
+		if len(shown) > 3 {
+			shown = shown[:3]
+			suffix = fmt.Sprintf(", and %d more", len(d.UnlinkedAppData)-3)
+		}
+		reasons = append(reasons, fmt.Sprintf("%d AppData directories not externalized: %s%s",
+			len(d.UnlinkedAppData), strings.Join(shown, ", "), suffix))
 	}
 	return reasons
 }

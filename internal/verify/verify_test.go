@@ -394,3 +394,28 @@ func TestPrefixFragmentCountsAsDescribedState(t *testing.T) {
 		t.Errorf("a captured prefix still warns:\n%s", out)
 	}
 }
+
+// LocalLow is scanned like the other AppData locations; before this it was
+// invisible to verify, which is how a rebuild could drop a game's saves in
+// silence.
+func TestVerifyReportsUnexternalizedLocalLow(t *testing.T) {
+	cfh, _ := composeDriftFixture(t, nil)
+	prefix := filepath.Join(cfh.Prefixes, "pet")
+	user := internal.DetectWineArch(prefix)
+	_ = user
+	usersDir := filepath.Join(prefix, "drive_c/users")
+	entries, err := os.ReadDir(usersDir)
+	if err != nil || len(entries) == 0 {
+		t.Skip("fixture has no user dir")
+	}
+	testutil.WriteFile(t, filepath.Join(usersDir, entries[0].Name(), "AppData/LocalLow/SomeGame/save.dat"), "x")
+
+	out := testutil.CaptureStderr(t, func() {
+		if err := Run(cfh, Options{Names: []string{"pet"}}); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	})
+	if !strings.Contains(out, "LocalLow/SomeGame") {
+		t.Errorf("LocalLow was not reported as unexternalized:\n%s", out)
+	}
+}
